@@ -2,6 +2,7 @@
 (function (root) {
   const PREFIX = 'history:observation:';
   const SETTINGS = 'historySettings';
+  const RETENTION = 'historyRetention';
   const WEEKLY_GOAL = 'weeklyGoalMinutes';
   const MAX_OBSERVATIONS = 160;
   const MAX_SHIFTS = 150;
@@ -101,7 +102,12 @@
   }
 
   function summarize(records, epoch = INITIAL_EPOCH) {
-    return summarizeSheets(latest(records, epoch));
+    const sheets = latest(records, epoch);
+    return {
+      ...summarizeSheets(sheets),
+      sheetCount: sheets.length,
+      trimmed: records[RETENTION]?.epoch === epoch,
+    };
   }
 
   function summarizeSheets(sheets) {
@@ -331,10 +337,21 @@
     });
   }
 
-  function capture(storage, input, generation, { automatic = false } = {}) {
+  function capture(storage, input, generation, { automatic = false, recoverable = false } = {}) {
     return enqueueWrite(async () => {
       const observation = cleanObservation(input);
       if (!observation) return false;
+      // Production captures must be readable by the exact same strict
+      // backup validator; the live pay-period parser remains independent.
+      if (recoverable) {
+        try {
+          const [host, ...idParts] = observation.sheet.split('|');
+          validateSnapshot({
+            host, tsId: idParts.join('|'), jobTitle: observation.jobTitle,
+            hireId: observation.hireId, shifts: observation.shifts,
+          });
+        } catch { return false; }
+      }
       const all = await storage.get(null);
       const config = all[SETTINGS];
       if (!config?.enabled || !config.epoch || (generation !== undefined && generation !== config.generation)) return false;
@@ -350,7 +367,14 @@
             const next = observation.shifts[i];
             return row.id === next.id && row.dateKey === next.dateKey && row.minutes === next.minutes;
           })) return true;
-      await storage.set({ [key]: { ...observation, epoch: config.epoch, generation: config.generation, time } });
+      const batch = { [key]: { ...observation, epoch: config.epoch, generation: config.generation, time } };
+      // Only a genuinely new sheet at the cap can evict a retained sheet.
+      // Record a boolean scoped to this history epoch, never IDs or hours.
+      if (previous.length === MAX_OBSERVATIONS && !previous.some(record => record.sheet === observation.sheet) &&
+          all[RETENTION]?.epoch !== config.epoch) {
+        batch[RETENTION] = { epoch: config.epoch };
+      }
+      await storage.set(batch);
       const keep = new Set([key]);
       for (const record of previous) {
         if (keep.size === MAX_OBSERVATIONS) break;
@@ -386,7 +410,7 @@
       };
       await storage.set({ [SETTINGS]: next });
       if (clear) {
-        const stale = Object.keys(await storage.get(null)).filter(key => key.startsWith(PREFIX));
+        const stale = Object.keys(await storage.get(null)).filter(key => key.startsWith(PREFIX) || key === RETENTION);
         if (stale.length) await storage.remove(stale);
       }
       return next;
@@ -394,7 +418,7 @@
   }
 
   root.JobXHistory = {
-    PREFIX, SETTINGS, WEEKLY_GOAL, MAX_OBSERVATIONS, MAX_SHIFTS, MAX_BACKUP_BYTES,
+    PREFIX, SETTINGS, RETENTION, WEEKLY_GOAL, MAX_OBSERVATIONS, MAX_SHIFTS, MAX_BACKUP_BYTES,
     validGoalMinutes, saveWeeklyGoal,
     localDay, calendarKey, weekStart, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV, toWeeklyCSV,
     backupJSON, previewRestore, restore, capture, configure, enqueueWrite,

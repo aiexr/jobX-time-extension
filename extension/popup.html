@@ -36,11 +36,13 @@
           <label for="year-scope">Year</label><select id="year-scope"><option value="">All years</option></select>
         </div>
         <dl class="history-summary">
-          <div><dt>All-time saved</dt><dd id="saved-total"></dd></div>
+          <div><dt>All saved hours</dt><dd id="saved-total"></dd></div>
           <div><dt>First – last saved shift</dt><dd id="saved-bounds"></dd></div>
           <div><dt>Work days</dt><dd id="work-days"></dd></div>
         </dl>
         <div id="history-summary"></div>
+        <small id="coverage"></small>
+        <p id="retention-warning" role="status" hidden></p>
         <div class="history-nav">
           <button id="older-days" type="button" aria-label="Previous 12 weeks">← Earlier</button>
           <span id="history-range"></span>
@@ -58,7 +60,6 @@
             <div id="weekly-progress" hidden></div>
           </div>
         </div>
-        <small id="coverage"></small>
         <details id="history-options" class="management">
           <summary>History options</summary>
           <label><input id="automatic-capture" type="checkbox" aria-describedby="automatic-capture-hint" disabled /> Save timesheets when visited</label>

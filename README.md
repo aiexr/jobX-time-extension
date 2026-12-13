@@ -10,7 +10,7 @@ A local Chrome/Edge extension. **Pay period** opens by default. It groups shifts
 
 ## Saved history
 
-- **All-time saved** and the first/last shift dates cover the selected job across all retained years. They are not lifetime JobX totals or proof of continuous coverage. A dash means no saved hours, not a day off.
+- **All saved hours** and the first/last shift dates cover the selected job across all retained years. They are not lifetime JobX totals or proof of continuous coverage. A dash means no saved hours, not a day off.
 - Filter by job and year for totals, work-day count, busiest week, and the daily heatmap. Scroll within a 12-week window; **Earlier** and **Later** page through windows starting from the most recent saved day. Windows stop at the selected year’s boundary. Choose a day for the job breakdown and its Sunday-start week and calendar month totals. Use the **Week** buttons or press ↑/↓ on a day to move one week. A week crossing the year boundary counts only days in the filter.
 - **Weekly goal** is off by default. In **History options**, enter 0.05–168 hours in steps of 0.05 (3 minutes) and choose **Save goal**. Leave it blank and save to turn it off. The selected day’s Sunday–Saturday week shows observed hours across **all saved jobs**, even across New Year, regardless of filters. Unsaved shifts are unknown. The goal stays local, is not exported or backed up, and survives **Clear history**.
 - **Export CSV** writes a local file with one row per saved day and job, including campus, hire ID when available, and minutes. It includes the entire job/year filter, not just the displayed weeks. Text is quoted and spreadsheet formula prefixes are escaped. Treat exported files as personal data; clearing history does not delete them.
@@ -20,7 +20,7 @@ A local Chrome/Edge extension. **Pay period** opens by default. It groups shifts
 
 A complete nonempty observation replaces the prior snapshot for that campus and timesheet ID. Empty, incomplete, unidentified or oversized sheets do not replace it. Removing every row from a sheet therefore does not erase the previous snapshot. History matches overlapping rows by campus, normalized hire title, hire ID when displayed, local date, clock range and repeated-row number. The newest observation wins for a matching shift. Without a hire ID, same-title positions on one campus cannot be distinguished. Changing a clock range on one of several overlapping sheets can leave the other sheet’s old range until it too is refreshed.
 
-Coverage is limited to the **160 most recently saved distinct sheets**, **150 shifts per sheet**. Older sheets can fall out of the totals. No extra permissions, external services, network requests or dependencies are needed. Extension storage stays in the local browser profile.
+Coverage is limited to the **160 most recently saved distinct sheets**, **150 shifts per sheet**. History shows the number of sheets retained across all jobs, warns when full, and indicates if this installation has dropped sheets at the limit since the last clear. Back up before saving a new sheet when full. That backup preserves only the sheets it contains. No older summary is included in totals after a sheet falls out, and no save date or gap proves you did not work. No extra permissions, external services, network requests or dependencies are needed. Extension storage stays in the local browser profile.
 
 ## Local JSON backup and restore
 

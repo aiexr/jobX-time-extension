@@ -405,3 +405,53 @@ test('weekly CSV groups observed days once, sorts Sunday starts and clips the se
   ].join('\r\n'));
   assert.equal(H.toWeeklyCSV(H.filterHistory(all, desk, '2024')), header + '\r\n');
 });
+
+test('full retained history round-trips at maximum capacity without changing counts or adding settings', async () => {
+  const source = storage();
+  const maximum = Array.from({ length: H.MAX_OBSERVATIONS }, (_, n) => ({
+    ...backupSheet(`snapshot-${n}`),
+    // Different hires distinguish even identical clock ranges.
+    hireId: `hire-${n}`,
+    shifts: Array.from({ length: H.MAX_SHIFTS }, (_, i) =>
+      shift(`${backupDay}|9:00am|10:00am|${i + 1}`, backupDay, n % 2 + 1)),
+  }));
+  const fixture = backupText(...maximum);
+  const staged = H.previewRestore(source.data, fixture);
+  assert.equal(staged.adding, H.MAX_OBSERVATIONS);
+  await H.restore(source, fixture, staged.revision);
+  const exported = H.backupJSON(source.data);
+  assert.ok(Buffer.byteLength(exported) < H.MAX_BACKUP_BYTES);
+  const destination = storage();
+  const preview = H.previewRestore(destination.data, exported);
+  assert.equal(preview.shifts, H.MAX_OBSERVATIONS * H.MAX_SHIFTS);
+  await H.restore(destination, exported, preview.revision);
+  assert.deepEqual(H.summarize(destination.data), H.summarize(source.data));
+  assert.equal(H.backupJSON(destination.data), exported);
+  assert.equal(destination.data[H.SETTINGS], undefined);
+  assert.equal(destination.data[H.RETENTION], undefined);
+});
+
+test('only a new capture at capacity records retention loss, scoped to this history', async () => {
+  const s = storage();
+  const fixture = backupText(...Array.from({ length: H.MAX_OBSERVATIONS }, (_, i) => backupSheet(String(i))));
+  await H.restore(s, fixture, H.previewRestore(s.data, fixture).revision);
+  const { epoch } = await H.configure(s, 'enable');
+  const summary = () => H.summarize(s.data, s.data[H.SETTINGS].epoch);
+  assert.equal(summary().sheetCount, H.MAX_OBSERVATIONS);
+  assert.equal(summary().trimmed, false);
+  await H.capture(s, { ...backupSheet('20'), complete: true }, undefined, { recoverable: true });
+  assert.equal(summary().trimmed, false, 'updating an existing sheet is not displacement');
+  const extra = { ...backupSheet('overflow', 90), complete: true };
+  await H.capture(s, extra, undefined, { recoverable: true });
+  assert.equal(summary().sheetCount, H.MAX_OBSERVATIONS);
+  assert.equal(summary().trimmed, true);
+  assert.deepEqual(s.data[H.RETENTION], { epoch });
+  assert.equal(JSON.parse(H.backupJSON(s.data)).snapshots.some(sheet => sheet.tsId === '159'), false);
+  assert.equal(H.backupJSON(s.data).includes(H.RETENTION), false);
+  await H.configure(s, 'disable');
+  assert.equal(summary().trimmed, true, 'pause preserves coverage');
+  await H.configure(s, 'clear');
+  assert.equal(summary().trimmed, false);
+  assert.equal(summary().sheetCount, 0);
+  assert.equal(s.data[H.RETENTION], undefined);
+});

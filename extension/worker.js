@@ -78,7 +78,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         respond({ ok: false, error: 'Open the popup to save this sheet manually.' });
         return;
       }
-      operation = JobXHistory.capture(storage, message.observation, message.generation);
+      operation = JobXHistory.capture(storage, message.observation, message.generation, { recoverable: true });
       break;
     case 'GET_AUTOMATIC_CAPTURE': {
       const page = timesheetSender(sender);
@@ -92,7 +92,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       const page = timesheetSender(sender);
       const observation = message.observation;
       operation = page && observation?.host === page.host && observation.tsId === page.tsId ?
-        JobXHistory.capture(storage, observation, message.generation, { automatic: true }) :
+        JobXHistory.capture(storage, observation, message.generation, { automatic: true, recoverable: true }) :
         Promise.resolve(false);
       break;
     }

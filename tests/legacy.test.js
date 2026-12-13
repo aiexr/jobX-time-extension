@@ -669,3 +669,50 @@ test('popup exposes automatic capture only as a separate, subordinate opt-in', a
   assert.equal(auto.checked, false);
   assert.equal(ext.data.historySettings.automatic, false);
 });
+
+test('manual and automatic captures cannot add a snapshot that strict backup recovery would reject', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable-automatic' });
+  const badTitle = 'J'.repeat(513);
+  const visit = visitedSheet(ext, { title: badTitle });
+  await visit.flush();
+  assert.deepEqual(visit.messages, ['GET_AUTOMATIC_CAPTURE', 'CAPTURE_VISITED_TIMESHEET']);
+  const manual = await sheet(ext, 'bad|id', badTitle, [row(sun, '1 hr')]);
+  assert.equal(manual.entries.length, 1, 'classic visible parser is unaffected');
+  assert.ok(ext.data.timesheets['bad|id']);
+  await popup(ext, manual);
+  assert.equal(H.summarize(ext.data, ext.data[H.SETTINGS].epoch).sheetCount, 0);
+
+  const valid = visitedSheet(ext);
+  await valid.flush();
+  const text = H.backupJSON(ext.data);
+  assert.equal(H.previewRestore({}, text).adding, 1);
+});
+
+test('history coverage reports all local sheets without implying continuous or lifetime data', async () => {
+  const ext = extension();
+  const fixture = id => ({
+    host: 'north.campus', tsId: String(id), jobTitle: 'Lab', hireId: '',
+    shifts: [{ id: '2025-03-09|9:00am|10:00am|1', dateKey: '2025-03-09', minutes: 60 }],
+  });
+  const text = JSON.stringify({ format: 'jobx-history', version: 1,
+    snapshots: Array.from({ length: H.MAX_OBSERVATIONS }, (_, id) => fixture(id)) });
+  const add = type => ext.request(type);
+  const { revision } = H.previewRestore(ext.data, text);
+  await add({ type: 'RESTORE_HISTORY', text, revision, confirmed: true });
+  const full = await popup(ext, undefined);
+  assert.match(full.get('coverage').textContent, /160 of 160 sheets saved locally across all jobs/);
+  assert.equal(full.get('retention-warning').hidden, false);
+  assert.match(full.get('retention-warning').textContent, /History is full.*Back up/);
+  const config = (await add({ type: 'CONFIGURE_HISTORY', action: 'enable' })).value;
+  await add({ type: 'CAPTURE_HISTORY', generation: config.generation,
+    observation: { ...fixture('new'), complete: true } });
+  const trimmed = await popup(ext, undefined);
+  assert.equal(trimmed.get('retention-warning').hidden, false);
+  assert.match(trimmed.get('retention-warning').textContent, /Older sheets have been dropped/);
+  await add({ type: 'CONFIGURE_HISTORY', action: 'clear' });
+  const cleared = await popup(ext, undefined);
+  assert.match(cleared.get('coverage').textContent, /0 of 160 sheets/);
+  assert.equal(cleared.get('retention-warning').hidden, true);
+});

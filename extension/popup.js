@@ -243,8 +243,14 @@ async function renderHistory() {
   for (const value of [...years].sort().reverse()) yearScope.add(new Option(value, value));
   yearScope.value = years.has(year) ? year : '';
   clearButton.disabled = backupButton.disabled = !saved.days.size;
-  document.getElementById('coverage').textContent =
-    `— No saved hours · Local only · Latest ${H.MAX_OBSERVATIONS} sheets, up to ${H.MAX_SHIFTS} shifts each`;
+  const coverage = document.getElementById('coverage');
+  coverage.textContent =
+    `${saved.sheetCount} of ${H.MAX_OBSERVATIONS} sheets saved locally across all jobs. A dash means no saved hours.`;
+  const retention = document.getElementById('retention-warning');
+  retention.textContent = saved.trimmed ?
+    'Older sheets have been dropped at the limit. Back up now to keep the sheets still saved.' :
+    'History is full. Saving a new sheet drops the least recently saved one. Back up history first.';
+  retention.hidden = !saved.trimmed && saved.sheetCount < H.MAX_OBSERVATIONS;
   applyFilters();
   return config;
 }
