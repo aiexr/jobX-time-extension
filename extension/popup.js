@@ -10,6 +10,7 @@ const nextWeek = document.getElementById('next-week');
 const jobScope = document.getElementById('job-scope');
 const yearScope = document.getElementById('year-scope');
 const toggle = document.getElementById('capture-toggle');
+const automaticToggle = document.getElementById('automatic-capture');
 const clearButton = document.getElementById('clear-history');
 const exportButton = document.getElementById('export-history');
 const exportWeeksButton = document.getElementById('export-history-weeks');
@@ -222,6 +223,8 @@ async function renderHistory() {
   if (revision !== historyRevision) return;
   const config = all[H.SETTINGS] || {};
   toggle.checked = config.enabled === true;
+  automaticToggle.checked = toggle.checked && config.automatic === true;
+  automaticToggle.disabled = !toggle.checked;
   if (goalMinutes === undefined) {
     goalMinutes = H.validGoalMinutes(all[H.WEEKLY_GOAL]) ? all[H.WEEKLY_GOAL] : null;
     goalInput.value = goalMinutes ? String(goalMinutes / 60) : '';
@@ -261,17 +264,24 @@ async function captureHistory(observation, config) {
 
 async function configureHistory(action) {
   resetRestore();
-  toggle.disabled = clearButton.disabled = restoreFile.disabled = true;
+  automaticToggle.disabled = toggle.disabled = clearButton.disabled = restoreFile.disabled = true;
   try {
     await write({ type: 'CONFIGURE_HISTORY', action });
-    historyStatus(action === 'clear' ? 'Saved history cleared.' : action === 'enable' ?
-      'Capture on. Open the popup on each timesheet to save it.' : 'Capture paused. Saved hours retained.');
+    const messages = {
+      clear: 'Saved history cleared.',
+      enable: 'Capture on. Open the popup on each timesheet to save it.',
+      disable: 'Capture paused. Saved hours retained.',
+      'enable-automatic': 'Automatic capture on. Takes effect the next time you open or reload a timesheet.',
+      'disable-automatic': 'Automatic capture off. Open the popup on each timesheet to save it.',
+    };
+    historyStatus(messages[action]);
   } catch (error) {
     historyStatus(`History setting could not be saved: ${error.message}`, true);
   } finally {
     try { await renderHistory(); }
     catch (error) { historyStatus(`Could not load history: ${error.message}`, true); }
     toggle.disabled = restoreFile.disabled = false;
+    automaticToggle.disabled = !toggle.checked;
   }
 }
 
@@ -354,7 +364,7 @@ async function confirmRestore() {
   if (!selection?.text) return;
   const { text, revision } = selection;
   resetRestore('Restoring…');
-  toggle.disabled = clearButton.disabled = restoreFile.disabled = backupButton.disabled = true;
+  automaticToggle.disabled = toggle.disabled = clearButton.disabled = restoreFile.disabled = backupButton.disabled = true;
   try {
     const count = await write({ type: 'RESTORE_HISTORY', confirmed: true, text, revision });
     resetRestore(`Restore complete. Sheets added: ${count}.`);
@@ -364,6 +374,7 @@ async function confirmRestore() {
     resetRestore('Restore failed. History may have changed or storage may be full. Preview the backup again.', true);
   } finally {
     toggle.disabled = restoreFile.disabled = false;
+    automaticToggle.disabled = !toggle.checked;
     clearButton.disabled = backupButton.disabled = !saved.days.size;
   }
 }
@@ -378,6 +389,7 @@ function initHistory() {
   jobScope.addEventListener('change', applyFilters);
   yearScope.addEventListener('change', applyFilters);
   toggle.addEventListener('change', () => configureHistory(toggle.checked ? 'enable' : 'disable'));
+  automaticToggle.addEventListener('change', () => configureHistory(automaticToggle.checked ? 'enable-automatic' : 'disable-automatic'));
   clearButton.addEventListener('click', () => {
     if (confirm('Clear all saved history across jobs and years? Pay-period data and wages are unaffected.')) configureHistory('clear');
   });

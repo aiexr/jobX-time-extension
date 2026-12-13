@@ -331,17 +331,25 @@
     });
   }
 
-  function capture(storage, input, generation) {
+  function capture(storage, input, generation, { automatic = false } = {}) {
     return enqueueWrite(async () => {
       const observation = cleanObservation(input);
       if (!observation) return false;
       const all = await storage.get(null);
       const config = all[SETTINGS];
       if (!config?.enabled || !config.epoch || (generation !== undefined && generation !== config.generation)) return false;
+      if (automatic && (config.automatic !== true || !generation)) return false;
       const previous = latest(all, config.epoch);
       // Persist the tie-breaker across worker restarts, including clock rollback.
       const time = Math.max(Date.now() * 1000, (previous[0]?.time || 0) + 1);
       const key = PREFIX + observation.sheet;
+      const current = all[key];
+      if (automatic && current?.epoch === config.epoch && current.jobTitle === observation.jobTitle &&
+          current.hireId === observation.hireId && Array.isArray(current.shifts) && current.shifts.length === observation.shifts.length &&
+          current.shifts.every((row, i) => {
+            const next = observation.shifts[i];
+            return row.id === next.id && row.dateKey === next.dateKey && row.minutes === next.minutes;
+          })) return true;
       await storage.set({ [key]: { ...observation, epoch: config.epoch, generation: config.generation, time } });
       const keep = new Set([key]);
       for (const record of previous) {
@@ -357,14 +365,22 @@
   function configure(storage, action) {
     return enqueueWrite(async () => {
       const old = (await storage.get(SETTINGS))[SETTINGS];
+      if (!['enable', 'disable', 'clear', 'enable-automatic', 'disable-automatic'].includes(action)) {
+        throw new Error('Unsupported history setting.');
+      }
       const clear = action === 'clear';
+      const changingAutomatic = action.endsWith('-automatic');
+      if (action === 'enable-automatic' && old?.enabled !== true) {
+        throw new Error('Turn on saved history first.');
+      }
       let epoch = clear ? null : old?.epoch;
       if (!clear && !epoch) {
         const all = await storage.get(null);
         if (Object.keys(all).some(key => key.startsWith(PREFIX) && all[key]?.epoch === INITIAL_EPOCH)) epoch = INITIAL_EPOCH;
       }
       const next = {
-        enabled: clear ? old?.enabled === true : action === 'enable',
+        enabled: clear || changingAutomatic ? old?.enabled === true : action === 'enable',
+        automatic: action !== 'disable' && (changingAutomatic ? action === 'enable-automatic' : old?.automatic === true),
         epoch: epoch || crypto.randomUUID(),
         generation: crypto.randomUUID(),
       };

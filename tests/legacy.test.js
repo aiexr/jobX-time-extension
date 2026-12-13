@@ -43,7 +43,7 @@ function extension() {
     const getURL = path => `chrome-extension://fixture/${path}`;
     chrome.runtime = channel({ url: getURL('popup.html') });
     chrome.runtime.getURL = getURL;
-    const worker = vm.createContext({ chrome, Date: FixedDate, crypto: webcrypto, TextEncoder });
+    const worker = vm.createContext({ chrome, Date: FixedDate, crypto: webcrypto, TextEncoder, URL });
     worker.importScripts = name => vm.runInContext(source(name), worker);
     vm.runInContext(source(manifest.background.service_worker), worker);
   }
@@ -522,4 +522,150 @@ test('history options download the weekly summary for the active filters, withou
   button.events.click();
   assert.equal(downloads.length, 1);
   assert.deepEqual(ext.data, before);
+});
+
+const realSheet = 'https://north.studentemployment.ngwebsolutions.com/tsx_stuManageTimesheet.aspx?tsID=87';
+
+function visitedSheet(ext, {
+  url = realSheet, rows = [row(sun, '1 hr')], title = 'Lab', hasPeriod = true,
+  visibility = 'visible', sender = {},
+} = {}) {
+  const location = new URL(url);
+  const page = channel();
+  const events = new Map();
+  const messages = [];
+  let parsing = 0;
+  const document = {
+    visibilityState: visibility,
+    addEventListener: (name, callback) => events.set(name, callback),
+    removeEventListener: name => events.delete(name),
+    querySelector: selector => selector === '#pp-tab h3' && hasPeriod ? { textContent: 'March 9 – March 22' } : null,
+    querySelectorAll(selector) {
+      if (selector === 'label') return [{
+        textContent: 'Hire Title',
+        parentElement: { querySelector: () => ({ textContent: title }) },
+      }];
+      parsing++;
+      return rows.map(innerText => ({ innerText }));
+    },
+  };
+  const chrome = { runtime: { onMessage: page.onMessage, sendMessage(message) {
+    messages.push(message.type);
+    return ext.chrome.runtime.sendMessage(message, {
+      url, frameId: 0, tab: { id: 1 }, documentLifecycle: 'active', ...sender,
+    });
+  } } };
+  vm.runInNewContext(source('content.js'), { chrome, document, window: { location }, URLSearchParams, Date: FixedDate });
+  return {
+    messages,
+    parses: () => parsing,
+    setVisible() { document.visibilityState = 'visible'; events.get('visibilitychange')?.(); },
+    flush: () => new Promise(resolve => setImmediate(resolve)),
+  };
+}
+
+test('visit capture is separately opt-in; hidden visits wait, then save once without the rolling cache', async () => {
+  const ext = extension();
+  const set = action => ext.request({ type: 'CONFIGURE_HISTORY', action });
+  assert.equal((await set('enable-automatic')).ok, false);
+  await set('enable');
+  const off = visitedSheet(ext);
+  await off.flush();
+  assert.deepEqual(off.messages, ['GET_AUTOMATIC_CAPTURE']);
+  assert.equal(off.parses(), 0);
+  assert.equal(H.summarize(ext.data, ext.data.historySettings.epoch).days.size, 0);
+  await set('enable-automatic');
+  const visit = visitedSheet(ext, { visibility: 'hidden' });
+  await visit.flush();
+  assert.deepEqual(visit.messages, []);
+  visit.setVisible();
+  await visit.flush();
+  visit.setVisible();
+  assert.deepEqual(visit.messages, ['GET_AUTOMATIC_CAPTURE', 'CAPTURE_VISITED_TIMESHEET']);
+  assert.equal(visit.parses(), 1);
+  assert.equal(H.summarize(ext.data, ext.data.historySettings.epoch).days.get('2025-03-09').minutes, 60);
+  assert.equal(ext.data.timesheets, undefined);
+  assert.equal(ext.data.wagesByJob, undefined);
+
+  const before = structuredClone(ext.data);
+  await visitedSheet(ext).flush();
+  assert.deepEqual(ext.data, before, 'an exact revisit does not rewrite its timestamp');
+  const edited = visitedSheet(ext, { rows: [row(sun, '2 hrs', '9:00 AM 11:00 AM')] });
+  await edited.flush();
+  assert.equal(H.summarize(ext.data, ext.data.historySettings.epoch).days.get('2025-03-09').minutes, 120);
+
+  await set('disable-automatic');
+  assert.equal(ext.data.historySettings.enabled, true);
+  assert.equal(ext.data.historySettings.automatic, false);
+  assert.equal(H.summarize(ext.data, ext.data.historySettings.epoch).days.size, 1);
+  const manual = await sheet(ext, 'manual', 'Desk', [row(sat, '1 hr')]);
+  await popup(ext, manual);
+  assert.equal(H.summarize(ext.data, ext.data.historySettings.epoch).days.get('2025-03-22').minutes, 60);
+  await set('enable-automatic');
+  await set('disable');
+  await set('enable');
+  assert.equal(ext.data.historySettings.automatic, false);
+});
+
+test('automatic capture avoids dashboards, partial rows and wrong documents, and rejects stale or mismatched submissions', async () => {
+  const ext = extension();
+  const config = action => ext.request({ type: 'CONFIGURE_HISTORY', action });
+  await config('enable');
+  await config('enable-automatic');
+  await visitedSheet(ext).flush();
+  const before = structuredClone(ext.data);
+  const dashboard = visitedSheet(ext, { url: realSheet.replace('tsx_stuManageTimesheet.aspx', 'jobx_userdashboard.aspx') });
+  const absent = visitedSheet(ext, { hasPeriod: false });
+  const partial = visitedSheet(ext, { rows: [row(sun, '2 hrs'), `${sun} bad row Edit Delete`] });
+  const blank = visitedSheet(ext, { rows: [] });
+  const impostor = visitedSheet(ext, { url: realSheet.replace('.com/', '.com.example/') });
+  const duplicateTs = visitedSheet(ext, { url: realSheet + '&TSID=88' });
+  const frame = visitedSheet(ext, { sender: { frameId: 1 } });
+  const discarded = visitedSheet(ext, { sender: { documentLifecycle: 'prerender' } });
+  await partial.flush();
+  assert.deepEqual(dashboard.messages, []);
+  assert.equal(absent.parses(), 0);
+  assert.deepEqual(partial.messages, ['GET_AUTOMATIC_CAPTURE']);
+  assert.deepEqual(blank.messages, ['GET_AUTOMATIC_CAPTURE']);
+  for (const rejected of [impostor, duplicateTs, frame, discarded]) assert.equal(rejected.parses(), 0);
+  assert.deepEqual(ext.data, before);
+
+  const sender = { url: realSheet, frameId: 0, tab: { id: 1 } };
+  const send = message => ext.chrome.runtime.sendMessage(message, sender);
+  const generation = ext.data.historySettings.generation;
+  const observation = { host: new URL(realSheet).hostname, tsId: '87', jobTitle: 'Lab', complete: true,
+    shifts: [{ id: 'fresh-shift', dateKey: '2025-03-15', minutes: 90 }] };
+  const automatic = { type: 'CAPTURE_VISITED_TIMESHEET', observation, generation };
+  assert.equal((await send({ ...automatic, observation: { ...observation, tsId: '88' } })).value, false);
+  assert.equal((await send({ ...automatic, observation: { ...observation, host: 'other.studentemployment.ngwebsolutions.com' } })).value, false);
+  assert.equal((await send({ ...automatic, type: 'CAPTURE_HISTORY' })).ok, false);
+  assert.equal((await send({ type: 'CONFIGURE_HISTORY', action: 'clear' })).ok, false);
+  assert.deepEqual(ext.data, before);
+  await config('clear');
+  assert.equal(ext.data.historySettings.automatic, true);
+  assert.equal((await send(automatic)).value, false, 'pre-clear request cannot restore deleted history');
+  assert.equal(H.summarize(ext.data, ext.data.historySettings.epoch).days.size, 0);
+  await config('disable-automatic');
+  assert.equal((await send({ ...automatic, generation: ext.data.historySettings.generation })).value, false);
+});
+
+test('popup exposes automatic capture only as a separate, subordinate opt-in', async () => {
+  const ext = extension();
+  const status = await popup(ext, undefined);
+  const auto = status.get('automatic-capture');
+  assert.equal(auto.disabled, true);
+  assert.equal(auto.checked, false);
+  const manual = status.get('capture-toggle');
+  manual.checked = true;
+  await manual.events.change();
+  assert.equal(auto.disabled, false);
+  assert.equal(auto.checked, false);
+  auto.checked = true;
+  await auto.events.change();
+  assert.equal(ext.data.historySettings.automatic, true);
+  manual.checked = false;
+  await manual.events.change();
+  assert.equal(auto.disabled, true);
+  assert.equal(auto.checked, false);
+  assert.equal(ext.data.historySettings.automatic, false);
 });

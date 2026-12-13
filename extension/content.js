@@ -165,6 +165,38 @@
     return result.value;
   }
 
+  async function captureVisitedTimesheet() {
+    // This content script already runs on JobX. Do not inspect the table
+    // without a current opt-in, or open or scan any other page.
+    if (window.location.pathname?.split('/').pop().toLowerCase() !== 'tsx_stumanagetimesheet.aspx') return;
+    const tsId = getTsId();
+    if (!tsId) return;
+    try {
+      const generation = await write({ type: 'GET_AUTOMATIC_CAPTURE' });
+      if (!generation || !getPayPeriod() || getTsId() !== tsId) return;
+      const jobTitle = hireField('Hire Title');
+      if (!jobTitle) return;
+      const { shifts, complete } = extractEntries();
+      if (!complete || !shifts.length) return;
+      await write({
+        type: 'CAPTURE_VISITED_TIMESHEET', generation,
+        observation: { tsId, host: window.location.hostname, jobTitle, hireId: hireField('Hire ID'), shifts, complete },
+      });
+    } catch {
+      // No interruption on JobX; manual capture still reports storage errors.
+    }
+  }
+
+  function visibleVisit() {
+    if (document.visibilityState !== 'visible') return;
+    document.removeEventListener('visibilitychange', visibleVisit);
+    void captureVisitedTimesheet();
+  }
+  if (window.location.pathname?.split('/').pop().toLowerCase() === 'tsx_stumanagetimesheet.aspx') {
+    document.addEventListener('visibilitychange', visibleVisit);
+    visibleVisit();
+  }
+
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg && msg.type === 'GET_TIMESHEET_DATA') {
       try {

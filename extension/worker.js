@@ -50,6 +50,19 @@ async function saveWages(wages) {
   await storage.set({ wagesByJob });
 }
 
+function timesheetSender(sender) {
+  if (!sender.tab || sender.frameId !== 0 || (sender.documentLifecycle && sender.documentLifecycle !== 'active')) return null;
+  try {
+    const url = new URL(sender.url);
+    if (url.protocol !== 'https:' || url.port ||
+        !/^(?:[a-z0-9-]+\.)*studentemployment\.ngwebsolutions\.com$/.test(url.hostname) ||
+        url.pathname.split('/').pop().toLowerCase() !== 'tsx_stumanagetimesheet.aspx') return null;
+    const ids = [...url.searchParams].filter(([key]) => key.toLowerCase() === 'tsid');
+    const tsId = ids.length === 1 && ids[0][1];
+    return tsId ? { host: url.hostname, tsId } : null;
+  } catch { return null; }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   let operation;
   switch (message.type) {
@@ -61,8 +74,28 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       operation = JobXHistory.enqueueWrite(() => saveWages(message.wages));
       break;
     case 'CAPTURE_HISTORY':
+      if (sender.url !== chrome.runtime.getURL('popup.html')) {
+        respond({ ok: false, error: 'Open the popup to save this sheet manually.' });
+        return;
+      }
       operation = JobXHistory.capture(storage, message.observation, message.generation);
       break;
+    case 'GET_AUTOMATIC_CAPTURE': {
+      const page = timesheetSender(sender);
+      operation = page ? storage.get(JobXHistory.SETTINGS).then(values => {
+        const config = values[JobXHistory.SETTINGS];
+        return config?.enabled === true && config.automatic === true ? config.generation : null;
+      }) : Promise.resolve(null);
+      break;
+    }
+    case 'CAPTURE_VISITED_TIMESHEET': {
+      const page = timesheetSender(sender);
+      const observation = message.observation;
+      operation = page && observation?.host === page.host && observation.tsId === page.tsId ?
+        JobXHistory.capture(storage, observation, message.generation, { automatic: true }) :
+        Promise.resolve(false);
+      break;
+    }
     case 'RESTORE_HISTORY':
       if (sender.url !== chrome.runtime.getURL('popup.html') || message.confirmed !== true) {
         respond({ ok: false, error: 'Confirm restore in the popup.' });
@@ -78,6 +111,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       operation = JobXHistory.saveWeeklyGoal(storage, message.hours);
       break;
     case 'CONFIGURE_HISTORY':
+      if (sender.url !== chrome.runtime.getURL('popup.html')) {
+        respond({ ok: false, error: 'Change history settings in the popup.' });
+        return;
+      }
       operation = JobXHistory.configure(storage, message.action);
       break;
     default:

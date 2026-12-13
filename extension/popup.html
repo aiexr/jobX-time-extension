@@ -61,6 +61,8 @@
         <small id="coverage"></small>
         <details id="history-options" class="management">
           <summary>History options</summary>
+          <label><input id="automatic-capture" type="checkbox" aria-describedby="automatic-capture-hint" disabled /> Save timesheets when visited</label>
+          <p id="automatic-capture-hint">Off by default. Saves complete JobX timesheets you open in your browser, without opening the popup. Local only.</p>
           <form id="goal-form">
             <label for="weekly-goal">Weekly goal in hours (optional, all jobs)</label>
             <input id="weekly-goal" type="number" min="0.05" max="168" step="0.05" aria-describedby="goal-help" disabled />

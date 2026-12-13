@@ -6,7 +6,7 @@ A local Chrome/Edge extension. **Pay period** opens by default. It groups shifts
 
 1. On the browser’s extensions page, enable Developer mode and load the `extension` directory unpacked. If updating an existing copy, reload the extension and refresh any already-open timesheet or dashboard tabs.
 2. Open the popup on the JobX dashboard to save displayed wages. Open it on each timesheet to update the chart. A blank sheet can show its cached entries. A submitted or locked blank sheet whose last saved entry predates this week drops out of the rolling cache.
-3. To record history, choose **History → Save observed timesheets**. Then **open the popup on each timesheet** you want to save. Visiting a page alone does not record it. Previously cached hours and blank-page fallbacks are not imported.
+3. To record history, choose **History → Save observed timesheets**. Then **open the popup on each timesheet** you want to save. Visiting a page alone does not record it. Previously cached hours and blank-page fallbacks are not imported. To skip opening the popup, separately opt in under **History → History options → Save timesheets when visited**.
 
 ## Saved history
 
@@ -15,6 +15,7 @@ A local Chrome/Edge extension. **Pay period** opens by default. It groups shifts
 - **Weekly goal** is off by default. In **History options**, enter 0.05–168 hours in steps of 0.05 (3 minutes) and choose **Save goal**. Leave it blank and save to turn it off. The selected day’s Sunday–Saturday week shows observed hours across **all saved jobs**, even across New Year, regardless of filters. Unsaved shifts are unknown. The goal stays local, is not exported or backed up, and survives **Clear history**.
 - **Export CSV** writes a local file with one row per saved day and job, including campus, hire ID when available, and minutes. It includes the entire job/year filter, not just the displayed weeks. Text is quoted and spreadsheet formula prefixes are escaped. Treat exported files as personal data; clearing history does not delete them.
 - **History options → Export weekly totals (CSV)** writes a date, observed day count and total minutes per Sunday-start week across the current job/year filter, regardless of the displayed page. Multiple saved jobs on the same day count as one observed day. A week overlapping New Year reports only dates within the selected year, even when its Sunday is in the prior year. No job names, IDs, wages or goals are included.
+- Automatic capture is **off by default**. If enabled, it saves a complete identified timesheet once when you open or reload that page and it becomes visible. It does not click through old sheets, make network requests, or monitor edits. Reload the page or open the popup after editing. Turning automatic capture off preserves existing history and leaves manual capture available. Pausing all capture also turns automatic capture off.
 - Pause capture to keep existing hours without recording edits. **Clear history** clears all jobs and years after confirmation, without changing capture on/off, wages, or the pay-period cache.
 
 A complete nonempty observation replaces the prior snapshot for that campus and timesheet ID. Empty, incomplete, unidentified or oversized sheets do not replace it. Removing every row from a sheet therefore does not erase the previous snapshot. History matches overlapping rows by campus, normalized hire title, hire ID when displayed, local date, clock range and repeated-row number. The newest observation wins for a matching shift. Without a hire ID, same-title positions on one campus cannot be distinguished. Changing a clock range on one of several overlapping sheets can leave the other sheet’s old range until it too is refreshed.
@@ -40,7 +41,7 @@ From the repository root with Node 20 or newer:
 node --test tests/history.test.js tests/legacy.test.js
 ```
 
-Run both files as one gate. They cover the original 28 cases plus weekly goal validation, storage isolation and all-job progress across week and year boundaries. The fixtures use invented rows, local dates, independent storage snapshots, and in-memory message and popup events. They do not connect to JobX or exercise real browser rendering.
+Run both files as one gate. They cover the original pay-period parser, manual history, backup and export, weekly goal and navigation, and automatic capture opt-in and page restrictions. The fixtures use invented rows, local dates, independent storage snapshots, and in-memory message and popup events. They do not connect to JobX or exercise real browser rendering.
 
 ## Manual review checklist
 
@@ -48,4 +49,5 @@ Run both files as one gate. They cover the original 28 cases plus weekly goal va
 - Start with only a pay-period cache. History should be empty. Enable, reopen a sheet twice, then edit a shift and reopen. Check replacement, overlapping sheets, distinct jobs, and the first/last actual shift dates. Confirm a blank or partially recognizable sheet cannot overwrite a saved one.
 - Filter across two years, including a week spanning New Year. Compare work days, busiest week, week/month totals and per-job details. Scroll, page earlier/later, and use Tab and Enter or Space on both filled and empty days. Focus should stay on the activated date. Review at narrow width and with reduced motion.
 - Export a filtered CSV, including a job with punctuation or a formula-like title. Inspect as plain text for quoting, one row per day/job, and inclusion of matching dates outside the current window. Check that an empty filter disables export.
+- With manual capture on but automatic capture still off, open a new sheet without the popup and confirm no history is saved. Enable automatic capture and open a complete sheet without the popup; verify it appears once. Confirm an incomplete or blank page does not replace it and disabling automatic capture preserves it.
 - Pause, reopen an edited sheet and confirm no change. Cancel, then confirm clear; check that wages and the pay-period chart remain. Check that a storage error remains visible even when the pay-period parse succeeds.
