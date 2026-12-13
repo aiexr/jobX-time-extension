@@ -70,6 +70,13 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       }
       operation = JobXHistory.restore(storage, message.text, message.revision);
       break;
+    case 'SAVE_WEEKLY_GOAL':
+      if (sender.url !== chrome.runtime.getURL('popup.html')) {
+        respond({ ok: false, error: 'Set the weekly goal in the popup.' });
+        return;
+      }
+      operation = JobXHistory.saveWeeklyGoal(storage, message.hours);
+      break;
     case 'CONFIGURE_HISTORY':
       operation = JobXHistory.configure(storage, message.action);
       break;

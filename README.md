@@ -12,6 +12,7 @@ A local Chrome/Edge extension. **Pay period** opens by default. It groups shifts
 
 - **All-time saved** and the first/last shift dates cover the selected job across all retained years. They are not lifetime JobX totals or proof of continuous coverage. A dash means no saved hours, not a day off.
 - Filter by job and year for totals, work-day count, busiest week, and the daily heatmap. Scroll within a 12-week window; **Earlier** and **Later** page through windows starting from the most recent saved day. Windows stop at the selected year’s boundary. Choose a day for the job breakdown and its Sunday-start week and calendar month totals. A week crossing the year boundary counts only days in the filter.
+- **Weekly goal** is off by default. In **History options**, enter 0.05–168 hours in steps of 0.05 (3 minutes) and choose **Save goal**. Leave it blank and save to turn it off. The selected day’s Sunday–Saturday week shows observed hours across **all saved jobs**, even across New Year, regardless of filters. Unsaved shifts are unknown. The goal stays local, is not exported or backed up, and survives **Clear history**.
 - **Export CSV** writes a local file with one row per saved day and job, including campus, hire ID when available, and minutes. It includes the entire job/year filter, not just the displayed weeks. Text is quoted and spreadsheet formula prefixes are escaped. Treat exported files as personal data; clearing history does not delete them.
 - Pause capture to keep existing hours without recording edits. **Clear history** clears all jobs and years after confirmation, without changing capture on/off, wages, or the pay-period cache.
 
@@ -21,7 +22,7 @@ Coverage is limited to the **160 most recently saved distinct sheets**, **150 sh
 
 ## Local JSON backup and restore
 
-Open **History → History options · Backup and restore**. Click **Back up history (JSON)** to download `jobx-history.json`. Unlike CSV, it includes all retained observed sheets across jobs and years, regardless of filters. It does not include wages, the rolling pay-period cache or preferences.
+Open **History → History options**. Click **Back up history (JSON)** to download `jobx-history.json`. Unlike CSV, it includes all retained observed sheets across jobs and years, regardless of filters. It does not include wages, the rolling pay-period cache or preferences.
 
 **Keep this unencrypted file private.** It contains campus names, timesheet and hire IDs, job titles, dates, clock ranges and minutes. Nothing is uploaded. Clearing History does not delete downloaded files.
 
@@ -38,7 +39,7 @@ From the repository root with Node 20 or newer:
 node --test tests/history.test.js tests/legacy.test.js
 ```
 
-Run both files as one gate. They cover the original 20 cases plus JSON round trips, validation, merge limits, worker ordering and popup confirmation. The fixtures use invented rows, local dates, independent storage snapshots, and in-memory message and popup events. They do not connect to JobX or exercise real browser rendering.
+Run both files as one gate. They cover the original 28 cases plus weekly goal validation, storage isolation and all-job progress across week and year boundaries. The fixtures use invented rows, local dates, independent storage snapshots, and in-memory message and popup events. They do not connect to JobX or exercise real browser rendering.
 
 ## Manual review checklist
 

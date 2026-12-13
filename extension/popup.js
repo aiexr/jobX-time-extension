@@ -10,6 +10,9 @@ const yearScope = document.getElementById('year-scope');
 const toggle = document.getElementById('capture-toggle');
 const clearButton = document.getElementById('clear-history');
 const exportButton = document.getElementById('export-history');
+const goalInput = document.getElementById('weekly-goal');
+const goalButton = document.getElementById('save-goal');
+let goalMinutes;
 const backupButton = document.getElementById('backup-history');
 const restoreFile = document.getElementById('restore-file');
 const restoreStatus = document.getElementById('restore-status');
@@ -57,6 +60,40 @@ function hoursLabel(minutes) {
   return minutes ? formatHours(minutes / 60) : 'No saved hours';
 }
 
+function renderWeeklyGoal(week) {
+  const progress = document.getElementById('weekly-progress');
+  progress.hidden = !goalMinutes;
+  if (!goalMinutes) {
+    progress.textContent = '';
+    return;
+  }
+  // Use the full saved week, even if a job or year filter hides some shifts.
+  const day = new Date(`${week}T12:00:00`);
+  let observed = 0;
+  for (let i = 0; i < 7; i++, day.setDate(day.getDate() + 1)) {
+    observed += saved.days.get(H.calendarKey(day))?.minutes || 0;
+  }
+  const amount = observed ? `${hoursLabel(observed)} observed` : 'No saved hours';
+  progress.textContent = `All jobs · Week of Sun ${week} · ${amount} / ${hoursLabel(goalMinutes)} goal`;
+}
+
+async function saveWeeklyGoal(event) {
+  event.preventDefault();
+  const status = document.getElementById('goal-status');
+  goalInput.disabled = goalButton.disabled = true;
+  try {
+    goalMinutes = await write({ type: 'SAVE_WEEKLY_GOAL', hours: goalInput.value });
+    renderWeeklyGoal(H.weekStart(selectedDay));
+    status.classList.remove('error');
+    status.textContent = goalMinutes ? 'Goal saved locally.' : 'Goal cleared.';
+  } catch (error) {
+    status.classList.add('error');
+    status.textContent = `Goal not saved: ${error.message}`;
+  } finally {
+    goalInput.disabled = goalButton.disabled = false;
+  }
+}
+
 function selectDay(button) {
   if (activeDay) {
     activeDay.classList.remove('active');
@@ -73,6 +110,7 @@ function selectDay(button) {
   const month = selectedDay.slice(0, 7);
   document.getElementById('period-totals').textContent =
     `Week of ${week}: ${hoursLabel(filtered.weeks.get(week))} · ${month}: ${hoursLabel(filtered.months.get(month))}`;
+  renderWeeklyGoal(week);
 }
 
 function renderHistoryGrid() {
@@ -143,6 +181,11 @@ async function renderHistory() {
   if (revision !== historyRevision) return;
   const config = all[H.SETTINGS] || {};
   toggle.checked = config.enabled === true;
+  if (goalMinutes === undefined) {
+    goalMinutes = H.validGoalMinutes(all[H.WEEKLY_GOAL]) ? all[H.WEEKLY_GOAL] : null;
+    goalInput.value = goalMinutes ? String(goalMinutes / 60) : '';
+    goalInput.disabled = goalButton.disabled = false;
+  }
   saved = H.summarize(all, config.epoch);
   const previous = jobScope.value;
   jobScope.replaceChildren(new Option('All saved jobs', ''));
@@ -289,6 +332,7 @@ function initHistory() {
   clearButton.addEventListener('click', () => {
     if (confirm('Clear all saved history across jobs and years? Pay-period data and wages are unaffected.')) configureHistory('clear');
   });
+  document.getElementById('goal-form').addEventListener('submit', saveWeeklyGoal);
   exportButton.addEventListener('click', exportHistory);
   backupButton.addEventListener('click', backupHistory);
   restoreFile.addEventListener('click', () => resetRestore());

@@ -135,6 +135,55 @@ async function popup(ext, response) {
   return { get: document.getElementById, document, downloads };
 }
 
+test('weekly goal validates before writing and clears independently of history and the rolling cache', async () => {
+  const ext = extension();
+  const save = hours => ext.request({ type: 'SAVE_WEEKLY_GOAL', hours });
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  const response = await sheet(ext, 'a', 'Lab', [row(sun, '1 hr')]);
+  await popup(ext, response);
+  const before = structuredClone(ext.data);
+  const backup = H.backupJSON(before);
+  assert.equal((await save('168')).ok, true);
+  for (const invalid of ['0', '-1', '168.05', '1.001', '1.01', '1e1', 'Infinity', NaN, null]) {
+    assert.equal((await save(invalid)).ok, false);
+  }
+  assert.deepEqual(ext.data, { ...before, weeklyGoalMinutes: 10080 });
+  assert.equal(H.backupJSON(ext.data), backup);
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'clear' });
+  assert.equal(ext.data.weeklyGoalMinutes, 10080);
+  ext.restart();
+  const { get } = await popup(ext, null);
+  assert.equal(get('weekly-goal').value, '168');
+  assert.match(get('weekly-progress').textContent, /No saved hours/);
+  get('weekly-goal').value = '';
+  await get('goal-form').events.submit({ preventDefault() {} });
+  assert.equal(get('weekly-progress').hidden, true);
+  assert.equal(Object.hasOwn(ext.data, 'weeklyGoalMinutes'), false);
+  assert.deepEqual(ext.data.timesheets, before.timesheets);
+});
+
+test('selected Sunday week shows only observed all-job progress across a year boundary', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  await popup(ext, await sheet(ext, 'a', 'Lab', [row('Sunday, December 29, 2024', '30 mins')]));
+  const { get } = await popup(ext, await sheet(ext, 'b', 'Desk', [
+    row('Saturday, January 4, 2025', '1 hr'), row('Sunday, January 5, 2025', '2 hrs'),
+  ]));
+  const progress = get('weekly-progress');
+  assert.equal(progress.hidden, true);
+  get('weekly-goal').value = '1.75';
+  await get('goal-form').events.submit({ preventDefault() {} });
+  assert.equal(ext.data.weeklyGoalMinutes, 105);
+  assert.equal(progress.hidden, false);
+  assert.match(progress.textContent, /2025-01-05.*2h observed .*1h 45m goal/);
+  const jobs = get('job-scope');
+  jobs.value = jobs.children.find(option => option.textContent.startsWith('Lab')).value;
+  get('year-scope').value = '2024';
+  jobs.events.change();
+  assert.match(get('period-totals').textContent, /2024-12-29: 30m/);
+  assert.match(progress.textContent, /All jobs.*Sun 2024-12-29.*1h 30m observed .*1h 45m goal/);
+});
+
 test('popup backs up all years only on click; preview, cancel and separate confirmation work with capture off', async () => {
   const source = extension();
   await source.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });

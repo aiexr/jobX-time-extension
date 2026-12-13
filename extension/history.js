@@ -2,6 +2,7 @@
 (function (root) {
   const PREFIX = 'history:observation:';
   const SETTINGS = 'historySettings';
+  const WEEKLY_GOAL = 'weeklyGoalMinutes';
   const MAX_OBSERVATIONS = 160;
   const MAX_SHIFTS = 150;
   const MAX_BACKUP_BYTES = 4 * 1024 * 1024;
@@ -17,6 +18,27 @@
     const result = pending.then(operation);
     pending = result.catch(() => {});
     return result;
+  }
+
+  function validGoalMinutes(minutes) {
+    // The smallest two-decimal hour step that represents whole minutes is 0.05.
+    return Number.isInteger(minutes) && minutes > 0 && minutes <= 168 * 60 && minutes % 3 === 0;
+  }
+
+  function saveWeeklyGoal(storage, hours) {
+    return enqueueWrite(async () => {
+      if (hours === '') {
+        await storage.remove(WEEKLY_GOAL);
+        return null;
+      }
+      const value = typeof hours === 'string' && /^(?:\d{1,3}|\d{0,3}\.\d{1,2})$/.test(hours) ? Number(hours) : NaN;
+      const minutes = Math.round(value * 60);
+      if (!validGoalMinutes(minutes) || minutes / 60 !== value) {
+        throw new Error('Enter 0.05–168 hours in steps of 0.05, or leave blank.');
+      }
+      await storage.set({ [WEEKLY_GOAL]: minutes });
+      return minutes;
+    });
   }
 
   function localDay(value) {
@@ -343,7 +365,8 @@
   }
 
   root.JobXHistory = {
-    PREFIX, SETTINGS, MAX_OBSERVATIONS, MAX_SHIFTS, MAX_BACKUP_BYTES,
+    PREFIX, SETTINGS, WEEKLY_GOAL, MAX_OBSERVATIONS, MAX_SHIFTS, MAX_BACKUP_BYTES,
+    validGoalMinutes, saveWeeklyGoal,
     localDay, calendarKey, weekStart, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV,
     backupJSON, previewRestore, restore, capture, configure, enqueueWrite,
   };

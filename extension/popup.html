@@ -50,10 +50,18 @@
         <div class="day-detail" aria-live="polite">
           <div id="day-detail"></div>
           <div id="period-totals"></div>
+          <div id="weekly-progress" hidden></div>
         </div>
         <small id="coverage"></small>
         <details id="history-options" class="management">
-          <summary>History options · Backup and restore</summary>
+          <summary>History options · Weekly goal, backup and restore</summary>
+          <form id="goal-form">
+            <label for="weekly-goal">Weekly goal in hours (optional, all jobs)</label>
+            <input id="weekly-goal" type="number" min="0.05" max="168" step="0.05" aria-describedby="goal-help" disabled />
+            <button id="save-goal" type="submit" disabled>Save goal</button>
+            <div id="goal-status" role="status"></div>
+            <p id="goal-help">0.05–168 hours in steps of 0.05. Leave blank and save to turn off.</p>
+          </form>
           <p>Backups contain sensitive timesheet and hire IDs, job titles and shift times for all saved jobs and years. No wages or pay-period cache. Keep the file private. Nothing is uploaded.</p>
           <button type="button" id="backup-history" disabled>Back up history (JSON)</button>
           <label for="restore-file">Restore a local JobX backup (up to 4 MiB)</label>
