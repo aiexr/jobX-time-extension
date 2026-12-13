@@ -716,3 +716,61 @@ test('history coverage reports all local sheets without implying continuous or l
   assert.match(cleared.get('coverage').textContent, /0 of 160 sheets/);
   assert.equal(cleared.get('retention-warning').hidden, true);
 });
+
+test('release acceptance: automatic capture starts off and restore previews a conflict without changing capture or local rows', async () => {
+  const ext = extension();
+  const current = await popup(ext, null);
+  assert.equal(current.get('capture-toggle').checked, false);
+  assert.equal(current.get('automatic-capture').checked, false);
+  assert.equal(current.get('automatic-capture').disabled, true);
+
+  const initialVisit = visitedSheet(ext);
+  await initialVisit.flush();
+  assert.deepEqual(initialVisit.messages, ['GET_AUTOMATIC_CAPTURE']);
+  assert.equal(initialVisit.parses(), 0);
+  assert.deepEqual(ext.data, {});
+
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  await popup(ext, await sheet(ext, 'fixture-local', 'Synthetic Desk', [row(sun, '1 hr')]));
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'disable' });
+  ext.restart();
+
+  const restored = await popup(ext, null);
+  const get = restored.get;
+  const localKey = H.PREFIX + 'north.campus|fixture-local';
+  const before = structuredClone(ext.data);
+  const fileInput = get('restore-file');
+  const confirm = get('restore-confirm');
+  const backup = (tsId, minutes, day) => ({
+    host: 'north.campus', tsId, hireId: '', jobTitle: 'Synthetic Desk',
+    shifts: [{ id: `${day}|9:00am|10:00am|1`, dateKey: day, minutes }],
+  });
+  const file = new Blob([JSON.stringify({
+    format: 'jobx-history', version: 1,
+    snapshots: [backup('fixture-local', 15, '2025-03-09'), backup('fixture-new', 120, '2025-03-10')],
+  })], { type: 'application/json' });
+  const choose = async () => {
+    fileInput.files = [file];
+    await fileInput.events.change();
+  };
+
+  await choose();
+  assert.match(get('restore-status').textContent, /Sheets to add: 1 · Local matches kept: 1/);
+  assert.equal(confirm.disabled, false);
+  assert.deepEqual(ext.data, before, 'preview is read-only');
+  await get('restore-cancel').events.click();
+  assert.equal(confirm.disabled, true);
+  assert.deepEqual(ext.data, before, 'cancel is read-only');
+
+  await choose();
+  await confirm.events.click();
+  assert.match(get('restore-status').textContent, /Sheets added: 1/);
+  assert.deepEqual(ext.data[localKey], before[localKey], 'local conflict wins');
+  assert.deepEqual(ext.data.historySettings, before.historySettings);
+  assert.equal(get('capture-toggle').checked, false);
+  assert.equal(get('automatic-capture').checked, false);
+  assert.equal(get('saved-total').textContent, '3h');
+  await choose();
+  assert.match(get('restore-status').textContent, /Sheets to add: 0 · Local matches kept: 2/);
+  assert.equal(confirm.disabled, true, 'repeat restore is a no-op');
+});
