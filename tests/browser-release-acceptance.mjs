@@ -35,7 +35,8 @@ try {
     ignoreDefaultArgs: ['--disable-extensions'],
     args: [
       '--enable-unsafe-extension-debugging',
-      `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
+      ...(process.env.JOBX_FIXTURE_CLI_LOAD === '1'
+        ? [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`] : []),
       '--disable-background-networking', '--disable-component-update', '--disable-sync',
       '--disable-default-apps', '--no-first-run',
       '--host-resolver-rules=MAP * ~NOTFOUND',
@@ -60,7 +61,7 @@ try {
     }
   });
   const page = browser.pages()[0] ?? await browser.newPage();
-  await page.goto(sheet);
+  if (uiLoad) await page.goto(sheet);
   const cdp = await browser.browser().newBrowserCDPSession();
   const findWorkerTargets = async () => {
     const { targetInfos } = await cdp.send('Target.getTargets', { filter: [{ type: 'service_worker' }] });
@@ -93,10 +94,23 @@ try {
     extensionId = installed?.id ?? (await cdp.send('Extensions.loadUnpacked', { path: extension })).id;
   }
   assert.match(extensionId, /^[a-z]{32}$/);
+  const inspected = await cdp.send('Extensions.getExtensions').catch(() => null);
+  const listed = inspected?.extensions.find(item => item.id === extensionId);
+  if (inspected && !listed) throw new Error('Chrome returned an extension ID but does not list it in the disposable profile.');
+  if (listed && !isFixture(listed)) throw new Error(`Chrome lists the extension but its disposable-profile identity or enabled state differs (enabled=${listed.enabled}).`);
+
   const popup = await browser.newPage();
   const popupUrl = `chrome-extension://${extensionId}/popup.html`;
   const workerUrl = `chrome-extension://${extensionId}/worker.js`;
-  await popup.goto(popupUrl);
+  // Like the address bar, use a browser-initiated typed navigation. Do not
+  // loosen web_accessible_resources or grant Chrome any additional permissions.
+  const popupCdp = await browser.newCDPSession(popup);
+  await popupCdp.send('Page.enable');
+  const navigation = await popupCdp.send('Page.navigate', { url: popupUrl, transitionType: 'typed' });
+  if (navigation.errorText) {
+    throw new Error(`Unpacked popup navigation rejected: ${navigation.errorText} (extension enabled=${listed?.enabled ?? 'unverified'}). Use JOBX_FIXTURE_UI_LOAD=1 in the disposable profile or Chromium for Testing if branded policy blocks CDP loading.`);
+  }
+  await popup.waitForURL(popupUrl, { waitUntil: 'domcontentloaded' });
   assert.deepEqual(await popup.evaluate(() => {
     const manifest = chrome.runtime.getManifest();
     return { name: manifest.name, version: manifest.version, worker: manifest.background.service_worker };
@@ -122,11 +136,16 @@ try {
   assert.equal(await capture.isChecked(), false);
   assert.equal(await automatic.isChecked(), false);
   assert.equal(await automatic.isDisabled(), true);
+  if (!uiLoad) {
+    await page.bringToFront();
+    await page.goto(sheet);
+  }
   const storage = () => popup.evaluate(() => chrome.storage.local.get(null));
   const snapshots = records => Object.keys(records).filter(k => k.startsWith('history:observation:'));
   assert.deepEqual(snapshots(await storage()), []);
   assert.ok(fixtureHits >= 1);
 
+  await popup.bringToFront();
   await capture.check();
   await popup.waitForFunction(async () => (await chrome.storage.local.get('historySettings')).historySettings?.enabled === true);
   await page.bringToFront();

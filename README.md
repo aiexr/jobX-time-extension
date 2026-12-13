@@ -64,6 +64,8 @@ headlessly. If the branded browser rejects both startup loading and the CDP
 Extensions domain, use `JOBX_FIXTURE_UI_LOAD=1`. This opens the temporary
 profile's Manage Extensions tab for Developer mode → Load unpacked. Use the
 exact temporary folder printed by the script. Never use your normal profile.
+For an unbranded Chromium build that accepts startup extension switches, set
+`JOBX_FIXTURE_CLI_LOAD=1` to try those instead of relying on CDP installation.
 The script never uses an existing browser profile.
 
 ## Manual review checklist
