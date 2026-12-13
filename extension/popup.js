@@ -5,6 +5,8 @@ const statusEl = document.getElementById('status');
 const H = JobXHistory;
 const storage = chrome.storage.local;
 const grid = document.getElementById('heatmap');
+const previousWeek = document.getElementById('previous-week');
+const nextWeek = document.getElementById('next-week');
 const jobScope = document.getElementById('job-scope');
 const yearScope = document.getElementById('year-scope');
 const toggle = document.getElementById('capture-toggle');
@@ -94,6 +96,43 @@ async function saveWeeklyGoal(event) {
   }
 }
 
+function weekTarget(key, step) {
+  if (!key || !filtered.firstDay) return '';
+  const date = new Date(`${key}T12:00:00`);
+  date.setDate(date.getDate() + step * 7);
+  const target = H.calendarKey(date);
+  const bound = step < 0 ? filtered.firstDay : filtered.lastDay;
+  if (step < 0 ? target >= bound : target <= bound) return target;
+  // A partial week is reachable even when the chosen weekday is outside it.
+  return H.weekStart(target) === H.weekStart(bound) ? bound : '';
+}
+
+function revealDay(focus) {
+  if (focus) activeDay.focus();
+  else activeDay.scrollIntoView({ block: 'nearest' });
+}
+
+function moveWeek(key, step, focus = false) {
+  const target = weekTarget(key, step);
+  if (!target) return;
+  for (const button of grid.children) {
+    if (button.dataset.day !== target) continue;
+    selectDay(button);
+    revealDay(focus);
+    return;
+  }
+  historyOffset -= step;
+  selectedDay = target;
+  renderHistoryGrid(focus);
+}
+
+function weekKey(event) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+  event.preventDefault();
+  moveWeek(event.currentTarget.dataset.day, event.key === 'ArrowUp' ? -1 : 1, true);
+}
+
 function selectDay(button) {
   if (activeDay) {
     activeDay.classList.remove('active');
@@ -103,6 +142,9 @@ function selectDay(button) {
   selectedDay = button.dataset.day;
   button.classList.add('active');
   button.setAttribute('aria-pressed', 'true');
+  // Keep the navigation button focused even when it reaches a boundary.
+  previousWeek.setAttribute('aria-disabled', String(!weekTarget(selectedDay, -1)));
+  nextWeek.setAttribute('aria-disabled', String(!weekTarget(selectedDay, 1)));
   const day = filtered.days.get(selectedDay);
   const breakdown = day ? [...day.jobs].map(([key, minutes]) => `${jobLabel(key)}: ${hoursLabel(minutes)}`).join(' · ') : 'No saved hours';
   document.getElementById('day-detail').textContent = `${selectedDay} · ${breakdown}`;
@@ -113,9 +155,8 @@ function selectDay(button) {
   renderWeeklyGoal(week);
 }
 
-function renderHistoryGrid() {
+function renderHistoryGrid(focus = false) {
   const { days, year, firstDay, lastDay } = filtered;
-  const focused = grid.contains(document.activeElement) && document.activeElement.dataset.day;
   grid.replaceChildren();
   activeDay = null;
   const end = new Date(`${lastDay || (year ? year + '-12-31' : H.calendarKey(new Date()))}T12:00:00`);
@@ -126,7 +167,7 @@ function renderHistoryGrid() {
   document.getElementById('newer-days').disabled = historyOffset === 0;
   document.getElementById('older-days').disabled = !firstDay || first <= firstDay;
   let visibleMinutes = 0;
-  let choice, restore;
+  let choice;
   const date = new Date(start);
   for (let i = 0; i < 84; i++, date.setDate(date.getDate() + 1)) {
     const key = H.calendarKey(date);
@@ -148,15 +189,14 @@ function renderHistoryGrid() {
     amount.textContent = minutes ? hoursLabel(minutes) : '—';
     button.append(label, amount);
     button.addEventListener('click', () => selectDay(button));
+    button.addEventListener('keydown', weekKey);
     grid.append(button);
-    if (key === focused) restore = button;
     if (key === selectedDay || (choice?.dataset.day !== selectedDay && minutes)) choice = button;
   }
   const from = grid.firstElementChild.dataset.day;
   document.getElementById('history-range').textContent = `${from} – ${H.calendarKey(end)} · ${hoursLabel(visibleMinutes)}`;
   selectDay(choice || grid.lastElementChild);
-  if (restore) restore.focus();
-  else activeDay.scrollIntoView({ block: 'nearest' });
+  revealDay(focus);
 }
 
 function applyFilters() {
@@ -326,6 +366,8 @@ function initHistory() {
   document.getElementById('history-tab').addEventListener('click', () => showView('history'));
   document.getElementById('older-days').addEventListener('click', () => { historyOffset++; selectedDay = ''; renderHistoryGrid(); });
   document.getElementById('newer-days').addEventListener('click', () => { historyOffset--; selectedDay = ''; renderHistoryGrid(); });
+  previousWeek.addEventListener('click', () => moveWeek(selectedDay, -1));
+  nextWeek.addEventListener('click', () => moveWeek(selectedDay, 1));
   jobScope.addEventListener('change', applyFilters);
   yearScope.addEventListener('change', applyFilters);
   toggle.addEventListener('change', () => configureHistory(toggle.checked ? 'enable' : 'disable'));

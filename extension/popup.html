@@ -47,10 +47,16 @@
           <button id="newer-days" type="button" aria-label="Next 12 weeks">Later →</button>
         </div>
         <div id="heatmap" class="heatmap" aria-label="Saved hours by day"></div>
-        <div class="day-detail" aria-live="polite">
-          <div id="day-detail"></div>
-          <div id="period-totals"></div>
-          <div id="weekly-progress" hidden></div>
+        <div class="day-detail">
+          <div class="week-nav">
+            <button id="previous-week" type="button" aria-label="Previous week" aria-disabled="true">← Week</button>
+            <button id="next-week" type="button" aria-label="Next week" aria-disabled="true">Week →</button>
+          </div>
+          <div aria-live="polite">
+            <div id="day-detail"></div>
+            <div id="period-totals"></div>
+            <div id="weekly-progress" hidden></div>
+          </div>
         </div>
         <small id="coverage"></small>
         <details id="history-options" class="management">

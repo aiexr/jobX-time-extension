@@ -2,7 +2,7 @@
 *{box-sizing:border-box}
 body{margin:0;width:520px;max-width:100vw;max-height:600px;overflow:auto;background:var(--paper);color:var(--ink);font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 button,select{font:inherit;border:1px solid var(--line);border-radius:5px;background:white;color:var(--blue);padding:4px 7px}
-button{cursor:pointer}button:disabled{opacity:.55;cursor:default}
+button{cursor:pointer}button:disabled,button[aria-disabled=true]{opacity:.55;cursor:default}
 :focus-visible{outline:3px solid #d66a23;outline-offset:2px}
 [hidden]{display:none!important}
 .masthead{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 16px;background:#10384a;color:white}
@@ -27,7 +27,8 @@ h1{font-size:15px;letter-spacing:-.03em;margin:0}
 .heatmap .day-cell{min-width:0;border:1px solid #d0dcdf;border-radius:5px;min-height:39px;padding:2px;background:var(--soft);text-align:center;color:var(--ink);scroll-margin:5px}
 .day-cell .date{display:block;font-size:10px;color:var(--muted)}.day-cell .value{display:block;font-size:11px;font-weight:750}
 .day-cell.level-1{background:#d0e9e5}.day-cell.level-2{background:#9dd4cf}.day-cell.level-3{background:#28787c;color:white}.day-cell.level-4{background:#13576c;color:white}.day-cell.level-3 .date,.day-cell.level-4 .date{color:#ecfafa}.day-cell.active{box-shadow:inset 0 0 0 2px #ba581e}
-.day-detail{padding:7px 10px;background:white;border:1px solid var(--line);border-radius:6px;font-size:12px;overflow-wrap:anywhere}
+.day-detail{display:flow-root;padding:7px 10px;background:white;border:1px solid var(--line);border-radius:6px;font-size:12px;overflow-wrap:anywhere}
+.week-nav{float:right;display:flex;gap:5px;margin:0 0 3px 7px;font-size:11px}
 #period-totals,#coverage{display:block;color:var(--muted);font-size:11px}#coverage{margin-top:5px}
 #weekly-progress{margin-top:3px;color:var(--blue)}
 #goal-form{margin-bottom:8px;border-bottom:1px solid var(--line)}

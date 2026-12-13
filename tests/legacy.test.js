@@ -184,6 +184,70 @@ test('selected Sunday week shows only observed all-job progress across a year bo
   assert.match(progress.textContent, /All jobs.*Sun 2024-12-29.*1h 30m observed .*1h 45m goal/);
 });
 
+test('week navigation crosses heatmap pages and months without stealing button focus', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  await ext.request({ type: 'SAVE_WEEKLY_GOAL', hours: '5' });
+  const wed = 'Wednesday, November 27, 2024';
+  await popup(ext, await sheet(ext, 'a', 'Desk', [row(wed, '1 hr')]));
+  const { get, document } = await popup(ext, await sheet(ext, 'b', 'Lab', [
+    row('Wednesday, November 20, 2024', '1 hr'), row(wed, '30 mins'),
+    row('Wednesday, December 4, 2024', '2 hrs'), row('Sunday, February 23, 2025', '1 hr'),
+  ]));
+  const jobs = get('job-scope');
+  jobs.value = jobs.children.find(option => option.textContent.startsWith('Lab')).value;
+  jobs.events.change();
+  const grid = get('heatmap');
+  const cell = key => grid.children.find(button => button.dataset.day === key);
+  cell('2024-12-04').events.click();
+  const previous = get('previous-week');
+  previous.focus();
+  previous.events.click({ detail: 0 });
+  assert.equal(document.activeElement, previous);
+  assert.equal(cell('2024-11-27')['aria-pressed'], 'true');
+  assert.equal(get('newer-days').disabled, false);
+  assert.match(get('history-range').textContent, /– 2024-12-01/);
+  assert.match(get('day-detail').textContent, /^2024-11-27 .*Lab .*30m/);
+  assert.equal(get('period-totals').textContent, 'Week of 2024-11-24: 30m · 2024-11: 1h 30m');
+  assert.match(get('weekly-progress').textContent, /Sun 2024-11-24 .*1h 30m observed .*5h goal/);
+
+  const day = cell('2024-11-27');
+  day.focus();
+  day.events.keydown({ key: 'ArrowDown', currentTarget: day, preventDefault() {} });
+  assert.equal(document.activeElement, cell('2024-12-04'));
+  assert.equal(document.activeElement['aria-pressed'], 'true');
+  assert.equal(get('newer-days').disabled, true);
+  assert.equal(get('period-totals').textContent, 'Week of 2024-12-01: 2h · 2024-12: 2h');
+  assert.match(get('weekly-progress').textContent, /Sun 2024-12-01 .*2h observed/);
+});
+
+test('week controls reach partial filtered weeks and stop at both ends', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  const { get, document } = await popup(ext, await sheet(ext, 'a', 'Lab', [
+    row('Sunday, December 29, 2024', '1 hr'), row('Wednesday, January 1, 2025', '30 mins'),
+    row('Sunday, January 5, 2025', '2 hrs'),
+  ]));
+  get('year-scope').value = '2025';
+  get('year-scope').events.change();
+  const previous = get('previous-week');
+  const next = get('next-week');
+  previous.focus();
+  previous.events.click();
+  assert.equal(document.activeElement, previous);
+  assert.equal(previous['aria-disabled'], 'true');
+  assert.equal(next['aria-disabled'], 'false');
+  previous.events.click();
+  assert.match(get('day-detail').textContent, /^2025-01-01 /);
+  assert.equal(get('period-totals').textContent, 'Week of 2024-12-29: 30m · 2025-01: 2h 30m');
+  next.focus();
+  next.events.click();
+  assert.equal(document.activeElement, next);
+  assert.equal(next['aria-disabled'], 'true');
+  assert.equal(previous['aria-disabled'], 'false');
+  assert.match(get('day-detail').textContent, /^2025-01-05 /);
+});
+
 test('popup backs up all years only on click; preview, cancel and separate confirmation work with capture off', async () => {
   const source = extension();
   await source.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
