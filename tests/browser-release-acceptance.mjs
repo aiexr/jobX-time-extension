@@ -2,7 +2,7 @@
 // an existing Playwright Core installation and installed browser, never an install.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -27,7 +27,7 @@ let browser;
 try {
   const tar = execFileSync('git', ['archive', pin, 'extension'], { cwd: root });
   execFileSync('tar', ['-xf', '-'], { cwd: work, input: tar });
-  const extension = join(work, 'extension');
+  const extension = await realpath(join(work, 'extension'));
   browser = await chromium.launchPersistentContext(join(work, 'profile'), {
     executablePath,
     headless: !uiLoad && process.env.JOBX_FIXTURE_HEADFUL !== '1',
@@ -61,35 +61,56 @@ try {
   });
   const page = browser.pages()[0] ?? await browser.newPage();
   await page.goto(sheet);
-  const isWorker = worker => /^chrome-extension:\/\/[a-z]{32}\/worker\.js$/.test(worker.url());
-  let worker = browser.serviceWorkers().find(isWorker);
-  if (!worker) {
-    worker = await browser.waitForEvent('serviceworker', { predicate: isWorker, timeout: 1800 }).catch(() => null);
-  }
-  if (!worker) {
-    // Extension install is a browser-domain command. A target session from
-    // newCDPSession(page) returns "Method not available" on branded Chrome.
-    if (uiLoad) {
-      const extensionsPage = await browser.newPage();
-      await extensionsPage.goto('chrome://extensions/');
-      process.stdout.write(`In the temporary browser only, turn on Developer mode and Load unpacked: ${extension}\n`);
-      process.stdout.write('Then select the synthetic timesheet tab and reload it if the worker does not start.\n');
-      worker = browser.serviceWorkers().find(isWorker)
-        ?? await browser.waitForEvent('serviceworker', { predicate: isWorker, timeout: 180000 });
-    } else {
-      const session = await browser.browser().newBrowserCDPSession();
-      const { id } = await session.send('Extensions.loadUnpacked', { path: extension });
-      assert.match(id, /^[a-z]{32}$/);
+  const cdp = await browser.browser().newBrowserCDPSession();
+  const findWorkerTargets = async () => {
+    const { targetInfos } = await cdp.send('Target.getTargets', { filter: [{ type: 'service_worker' }] });
+    return targetInfos.filter(target => /^chrome-extension:\/\/[a-z]{32}\/worker\.js$/.test(target.url));
+  };
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const manifestName = 'JobX Timesheet Hours';
+  const isFixture = item => item.name === manifestName && item.path === extension && item.enabled === true;
+  let extensionId;
+  // Inspect the installed extension ID independently of worker wake. Wait for
+  // registration and discovery only after we deliberately send a popup message.
+  if (uiLoad) {
+    const extensionsPage = await browser.newPage();
+    await extensionsPage.goto('chrome://extensions/');
+    process.stdout.write(`In the temporary browser only, turn on Developer mode and Load unpacked: ${extension}\n`);
+    const expires = Date.now() + 180000;
+    while (!extensionId && Date.now() < expires) {
+      const result = await cdp.send('Extensions.getExtensions').catch(() => null);
+      extensionId = result?.extensions.find(isFixture)?.id;
+      if (!extensionId) {
+        const [target] = await findWorkerTargets();
+        if (target) extensionId = new URL(target.url).hostname;
+      }
+      if (!extensionId) await pause(300);
     }
-    await page.reload();
-    worker = worker ?? browser.serviceWorkers().find(isWorker)
-      ?? await browser.waitForEvent('serviceworker', { predicate: isWorker });
+    if (!extensionId) throw new Error('The disposable profile did not report the unpacked JobX fixture.');
+  } else {
+    const result = await cdp.send('Extensions.getExtensions').catch(() => null);
+    const installed = result?.extensions.find(isFixture);
+    extensionId = installed?.id ?? (await cdp.send('Extensions.loadUnpacked', { path: extension })).id;
   }
-  assert.equal(await worker.evaluate(() => chrome.runtime.onMessage.hasListeners()), true);
-  const extensionId = new URL(worker.url()).hostname;
+  assert.match(extensionId, /^[a-z]{32}$/);
   const popup = await browser.newPage();
-  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
-  assert.equal(await popup.evaluate(() => chrome.runtime.getManifest().version), '0.2.1');
+  const popupUrl = `chrome-extension://${extensionId}/popup.html`;
+  const workerUrl = `chrome-extension://${extensionId}/worker.js`;
+  await popup.goto(popupUrl);
+  assert.deepEqual(await popup.evaluate(() => {
+    const manifest = chrome.runtime.getManifest();
+    return { name: manifest.name, version: manifest.version, worker: manifest.background.service_worker };
+  }), { name: manifestName, version: '0.2.1', worker: 'worker.js' });
+  // GET_AUTOMATIC_CAPTURE is read-only and responds with null from the popup.
+  // A response from the real onMessage listener proves the MV3 worker executed.
+  const wake = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'GET_AUTOMATIC_CAPTURE' }));
+  assert.deepEqual(wake, { ok: true, value: null });
+  let target;
+  for (let attempt = 0; !target && attempt < 20; attempt++) {
+    target = (await findWorkerTargets()).find(worker => worker.url === workerUrl);
+    if (!target) await pause(100);
+  }
+  assert.ok(target, 'Browser-level target discovery did not report the awakened JobX worker.');
   // Opening the popup as a page may synchronize the legacy pay-period view.
   // The acceptance assertions concern optional, long-term history only.
   await popup.locator('#history-tab').click();
