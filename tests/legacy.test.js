@@ -4,6 +4,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
+const { resolveObjectURL } = require('node:buffer');
 const H = require('../extension/history.js');
 const manifest = require('../extension/manifest.json');
 const source = name => readFileSync(join(__dirname, '../extension', name), 'utf8');
@@ -14,13 +15,13 @@ class FixedDate extends Date {
   static now() { return new Date(2025, 2, 12, 12).getTime(); }
 }
 
-function channel() {
+function channel(defaultSender = {}) {
   let receive;
   return {
     onMessage: { addListener(listener) { receive = listener; } },
-    sendMessage(message) {
+    sendMessage(message, sender = defaultSender) {
       return new Promise((resolve, reject) => {
-        const async = receive(structuredClone(message), {}, result => resolve(structuredClone(result)));
+        const async = receive(structuredClone(message), sender, result => resolve(structuredClone(result)));
         if (!async) reject(new Error('No listener for ' + message.type));
       });
     },
@@ -39,8 +40,10 @@ function extension() {
   };
   const chrome = { storage: { local } };
   function restart() {
-    chrome.runtime = channel();
-    const worker = vm.createContext({ chrome, Date: FixedDate, crypto: webcrypto });
+    const getURL = path => `chrome-extension://fixture/${path}`;
+    chrome.runtime = channel({ url: getURL('popup.html') });
+    chrome.runtime.getURL = getURL;
+    const worker = vm.createContext({ chrome, Date: FixedDate, crypto: webcrypto, TextEncoder });
     worker.importScripts = name => vm.runInContext(source(name), worker);
     vm.runInContext(source(manifest.background.service_worker), worker);
   }
@@ -109,7 +112,12 @@ async function popup(ext, response) {
     querySelectorAll() { return []; }
   }
   const elements = new Map();
-  document.createElement = () => new Element();
+  const downloads = [];
+  document.createElement = tag => {
+    const element = new Element();
+    if (tag === 'a') element.click = () => downloads.push({ name: element.download, file: resolveObjectURL(element.href) });
+    return element;
+  };
   document.getElementById = id => {
     if (!elements.has(id)) elements.set(id, new Element());
     return elements.get(id);
@@ -118,11 +126,112 @@ async function popup(ext, response) {
     query: async () => [{ id: 1, url: 'tsx_stumanagetimesheet.aspx' }],
     sendMessage: async () => response,
   };
-  const context = vm.createContext({ chrome: { ...ext.chrome, tabs }, document, Option: Element, Date: FixedDate });
+  const context = vm.createContext({
+    chrome: { ...ext.chrome, tabs }, document, Option: Element, Date: FixedDate,
+    Blob, URL, TextEncoder, TextDecoder, setTimeout: callback => callback(),
+  });
   vm.runInContext(source('history.js'), context);
   await vm.runInContext(source('popup.js'), context);
-  return { get: document.getElementById, document };
+  return { get: document.getElementById, document, downloads };
 }
+
+test('popup backs up all years only on click; preview, cancel and separate confirmation work with capture off', async () => {
+  const source = extension();
+  await source.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  const response = await sheet(source, 'a', 'Lab', [row(sun, '1 hr'), row('Tuesday, December 31, 2024', '30 mins')]);
+  const from = await popup(source, response);
+  from.get('year-scope').value = '2024';
+  from.get('year-scope').events.change();
+  assert.equal(from.downloads.length, 0);
+  await from.get('backup-history').events.click();
+  assert.equal(from.downloads.length, 1);
+  const { file, name } = from.downloads[0];
+  assert.equal(name, 'jobx-history.json');
+  assert.equal(file.type, 'application/json');
+  const dest = extension();
+  const { get } = await popup(dest, null);
+  const input = get('restore-file');
+  const confirm = get('restore-confirm');
+  input.files = [file];
+  await input.events.change();
+  assert.match(get('restore-status').textContent, /2024-12-31 – 2025-03-09.*Sheets: 1.*Distinct shifts: 2.*Days: 2/);
+  assert.equal(confirm.disabled, false);
+  assert.deepEqual(dest.data, {});
+  get('restore-cancel').events.click();
+  await confirm.events.click();
+  assert.deepEqual(dest.data, {});
+  input.files = [file];
+  await input.events.change();
+  await Promise.all([confirm.events.click(), confirm.events.click()]);
+  assert.match(get('restore-status').textContent, /Sheets added: 1/);
+  assert.equal(get('saved-total').textContent, '1h 30m');
+  assert.equal(get('capture-toggle').checked, false);
+  assert.deepEqual(Object.keys(dest.data), [H.PREFIX + 'north.campus|a']);
+  assert.equal(get('backup-history').disabled, false);
+});
+
+test('file size is checked before reading; bad UTF-8, picker cancel and out-of-order reads invalidate confirmation', async () => {
+  const ext = extension();
+  const { get } = await popup(ext, null);
+  const input = get('restore-file');
+  const confirm = get('restore-confirm');
+  const choose = file => { input.files = [file]; return input.events.change(); };
+  const fixture = id => new Blob([JSON.stringify({ format: 'jobx-history', version: 1, snapshots: [{
+    host: 'north.campus', tsId: id, hireId: '', jobTitle: 'Lab',
+    shifts: [{ id: '9:00am|10:00am|1', dateKey: '2025-03-09', minutes: 60 }],
+  }] })]);
+  let reads = 0;
+  for (const size of [0, H.MAX_BACKUP_BYTES + 1]) {
+    await choose({ size, arrayBuffer() { reads++; } });
+    assert.equal(confirm.disabled, true);
+  }
+  assert.equal(reads, 0);
+  await choose(fixture('cancel'));
+  input.events.cancel();
+  await confirm.events.click();
+  assert.deepEqual(ext.data, {});
+  const bad = await fixture('bad').arrayBuffer();
+  const bytes = new Uint8Array(bad);
+  bytes[bytes.indexOf('L'.charCodeAt(0))] = 255;
+  await choose(new Blob([bytes]));
+  assert.equal(confirm.disabled, true);
+  assert.equal(get('restore-status').flags.has('error'), true);
+  const first = fixture('first');
+  let finish;
+  const delayed = () => choose({ size: first.size, arrayBuffer: () => new Promise(resolve => { finish = resolve; }) });
+  const canceled = delayed();
+  get('restore-cancel').events.click();
+  finish(await first.arrayBuffer());
+  await canceled;
+  assert.equal(confirm.disabled, true);
+  const stale = delayed();
+  await choose(fixture('latest'));
+  finish(await first.arrayBuffer());
+  await stale;
+  await confirm.events.click();
+  assert.deepEqual(Object.keys(ext.data), [H.PREFIX + 'north.campus|latest']);
+});
+
+test('worker requires popup confirmation and revalidates untrusted text without disclosing parse input', async () => {
+  const ext = extension();
+  const { observation } = await sheet(ext, 'a', 'Lab', [row(sun, '1 hr')]);
+  await H.configure(ext.local, 'enable');
+  await H.capture(ext.local, observation);
+  const text = H.backupJSON(ext.data);
+  await H.configure(ext.local, 'clear');
+  const before = structuredClone(ext.data);
+  const message = { type: 'RESTORE_HISTORY', text, revision: H.previewRestore(ext.data, text).revision };
+  assert.equal((await ext.request(message)).ok, false);
+  message.confirmed = true;
+  assert.equal((await ext.chrome.runtime.sendMessage(message, { tab: { id: 1 } })).ok, false);
+  const invalid = await ext.request({ ...message, text: 'not-json-private-fixture' });
+  assert.equal(invalid.ok, false);
+  assert.doesNotMatch(invalid.error, /private-fixture/);
+  assert.deepEqual(ext.data, before);
+  assert.deepEqual(await ext.request(message), { ok: true, value: 1 });
+  assert.deepEqual(ext.data.historySettings, before.historySettings);
+  assert.deepEqual(ext.data.timesheets, before.timesheets);
+});
 
 test('legacy visible parser accepts loose times, rollover and long durations without recording a partial history snapshot', async () => {
   const ext = extension();

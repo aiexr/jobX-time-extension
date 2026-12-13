@@ -10,6 +10,12 @@ const yearScope = document.getElementById('year-scope');
 const toggle = document.getElementById('capture-toggle');
 const clearButton = document.getElementById('clear-history');
 const exportButton = document.getElementById('export-history');
+const backupButton = document.getElementById('backup-history');
+const restoreFile = document.getElementById('restore-file');
+const restoreStatus = document.getElementById('restore-status');
+const restoreConfirm = document.getElementById('restore-confirm');
+const restoreCancel = document.getElementById('restore-cancel');
+let selection;
 let saved = { days: new Map(), jobs: new Map() };
 let filtered;
 let historyOffset = 0;
@@ -38,6 +44,7 @@ function showView(view) {
     else tab.removeAttribute('aria-current');
   }
   if (view === 'history') activeDay?.scrollIntoView({ block: 'nearest' });
+  else if (selection) resetRestore();
 }
 
 function jobLabel(key) {
@@ -136,7 +143,7 @@ async function renderHistory() {
   if (revision !== historyRevision) return;
   const config = all[H.SETTINGS] || {};
   toggle.checked = config.enabled === true;
-  saved = H.summarize(all, config.epoch || '');
+  saved = H.summarize(all, config.epoch);
   const previous = jobScope.value;
   jobScope.replaceChildren(new Option('All saved jobs', ''));
   for (const key of [...saved.jobs.keys()].sort((a, b) => jobLabel(a).localeCompare(jobLabel(b)))) {
@@ -148,7 +155,7 @@ async function renderHistory() {
   yearScope.replaceChildren(new Option('All years', ''));
   for (const value of [...years].sort().reverse()) yearScope.add(new Option(value, value));
   yearScope.value = years.has(year) ? year : '';
-  clearButton.disabled = !saved.days.size;
+  clearButton.disabled = backupButton.disabled = !saved.days.size;
   document.getElementById('coverage').textContent =
     `— No saved hours · Local only · Latest ${H.MAX_OBSERVATIONS} sheets, up to ${H.MAX_SHIFTS} shifts each`;
   applyFilters();
@@ -169,7 +176,8 @@ async function captureHistory(observation, config) {
 }
 
 async function configureHistory(action) {
-  toggle.disabled = clearButton.disabled = true;
+  resetRestore();
+  toggle.disabled = clearButton.disabled = restoreFile.disabled = true;
   try {
     await write({ type: 'CONFIGURE_HISTORY', action });
     historyStatus(action === 'clear' ? 'Saved history cleared.' : action === 'enable' ?
@@ -179,17 +187,95 @@ async function configureHistory(action) {
   } finally {
     try { await renderHistory(); }
     catch (error) { historyStatus(`Could not load history: ${error.message}`, true); }
-    toggle.disabled = false;
+    toggle.disabled = restoreFile.disabled = false;
   }
+}
+
+function downloadFile(file, name) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 function exportHistory() {
   const file = new Blob([H.toCSV(filtered)], { type: 'text/csv;charset=utf-8' });
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(file);
-  link.download = `jobx-saved-${filtered.year || 'all-years'}.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  downloadFile(file, `jobx-saved-${filtered.year || 'all-years'}.csv`);
+}
+
+async function backupHistory() {
+  backupButton.disabled = true;
+  try {
+    const text = H.backupJSON(await storage.get(null));
+    downloadFile(new Blob([text], { type: 'application/json' }), 'jobx-history.json');
+  } catch {
+    historyStatus('Could not back up saved history. Check local storage and backup limits.', true);
+  } finally {
+    backupButton.disabled = !saved.days.size;
+  }
+}
+
+function resetRestore(message = '', error = false) {
+  selection = null;
+  restoreFile.value = '';
+  restoreConfirm.hidden = restoreConfirm.disabled = restoreCancel.hidden = true;
+  restoreStatus.classList.toggle('error', error);
+  restoreStatus.textContent = message;
+}
+
+async function previewFile() {
+  const file = restoreFile.files[0];
+  if (!file) return resetRestore();
+  if (!file.size || file.size > H.MAX_BACKUP_BYTES) {
+    resetRestore('Choose a nonempty JobX JSON backup up to 4 MiB.', true);
+    return;
+  }
+  // Each selection owns its read, including when the same file is reselected.
+  const current = {};
+  selection = current;
+  restoreConfirm.hidden = restoreConfirm.disabled = true;
+  restoreCancel.hidden = false;
+  restoreStatus.classList.remove('error');
+  restoreStatus.textContent = 'Reading backup…';
+  try {
+    const bytes = await file.arrayBuffer();
+    if (selection !== current) return;
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const records = await storage.get(null);
+    if (selection !== current) return;
+    const preview = H.previewRestore(records, text);
+    const { sheets, jobs, shifts, days, first, last, adding, conflicts, overLimit } = preview;
+    restoreStatus.textContent =
+      `File: ${first} – ${last}. Sheets: ${sheets} · Jobs: ${jobs} · Distinct shifts: ${shifts} · Days: ${days}. ` +
+      `Sheets to add: ${adding} · Local matches kept: ${conflicts} · Skipped at limit: ${overLimit}. ` +
+      'Local shifts win overlaps. Capture settings stay unchanged.';
+    if (adding) {
+      current.text = text;
+      current.revision = preview.revision;
+      restoreConfirm.hidden = restoreConfirm.disabled = false;
+    }
+  } catch {
+    if (selection === current) resetRestore('Cannot preview this file. Choose a valid JobX history v1 backup.', true);
+  }
+}
+
+async function confirmRestore() {
+  if (!selection?.text) return;
+  const { text, revision } = selection;
+  resetRestore('Restoring…');
+  toggle.disabled = clearButton.disabled = restoreFile.disabled = backupButton.disabled = true;
+  try {
+    const count = await write({ type: 'RESTORE_HISTORY', confirmed: true, text, revision });
+    resetRestore(`Restore complete. Sheets added: ${count}.`);
+    try { await renderHistory(); }
+    catch { historyStatus('History restored, but could not refresh. Reopen the popup.', true); }
+  } catch {
+    resetRestore('Restore failed. History may have changed or storage may be full. Preview the backup again.', true);
+  } finally {
+    toggle.disabled = restoreFile.disabled = false;
+    clearButton.disabled = backupButton.disabled = !saved.days.size;
+  }
 }
 
 function initHistory() {
@@ -204,6 +290,15 @@ function initHistory() {
     if (confirm('Clear all saved history across jobs and years? Pay-period data and wages are unaffected.')) configureHistory('clear');
   });
   exportButton.addEventListener('click', exportHistory);
+  backupButton.addEventListener('click', backupHistory);
+  restoreFile.addEventListener('click', () => resetRestore());
+  restoreFile.addEventListener('change', previewFile);
+  restoreFile.addEventListener('cancel', () => resetRestore());
+  restoreCancel.addEventListener('click', () => resetRestore('Restore canceled.'));
+  restoreConfirm.addEventListener('click', confirmRestore);
+  document.getElementById('history-options').addEventListener('toggle', event => {
+    if (!event.target.open && selection) resetRestore();
+  });
 }
 
 function formatHours(h) {

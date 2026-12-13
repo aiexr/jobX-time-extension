@@ -50,7 +50,7 @@ async function saveWages(wages) {
   await storage.set({ wagesByJob });
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, respond) => {
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
   let operation;
   switch (message.type) {
     case 'SAVE_TIMESHEET':
@@ -62,6 +62,13 @@ chrome.runtime.onMessage.addListener((message, _sender, respond) => {
       break;
     case 'CAPTURE_HISTORY':
       operation = JobXHistory.capture(storage, message.observation, message.generation);
+      break;
+    case 'RESTORE_HISTORY':
+      if (sender.url !== chrome.runtime.getURL('popup.html') || message.confirmed !== true) {
+        respond({ ok: false, error: 'Confirm restore in the popup.' });
+        return;
+      }
+      operation = JobXHistory.restore(storage, message.text, message.revision);
       break;
     case 'CONFIGURE_HISTORY':
       operation = JobXHistory.configure(storage, message.action);

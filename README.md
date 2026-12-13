@@ -19,6 +19,17 @@ A complete nonempty observation replaces the prior snapshot for that campus and 
 
 Coverage is limited to the **160 most recently saved distinct sheets**, **150 shifts per sheet**. Older sheets can fall out of the totals. No extra permissions, external services, network requests or dependencies are needed. Extension storage stays in the local browser profile.
 
+## Local JSON backup and restore
+
+Open **History → History options · Backup and restore**. Click **Back up history (JSON)** to download `jobx-history.json`. Unlike CSV, it includes all retained observed sheets across jobs and years, regardless of filters. It does not include wages, the rolling pay-period cache or preferences.
+
+**Keep this unencrypted file private.** It contains campus names, timesheet and hire IDs, job titles, dates, clock ranges and minutes. Nothing is uploaded. Clearing History does not delete downloaded files.
+
+Choose a local backup to preview its sheet, job, distinct shift and work-day counts, first and last shift dates, and how many sheets would be added or skipped. Only **Confirm restore** writes anything. Cancel or choose another file to discard the preview. If saved history changes, preview again. Restoring works with capture off and never turns it on.
+
+- Local sheets win by campus and timesheet ID. The newest missing sheets in the backup fill the remaining slots up to 160; no local sheet is evicted. For overlapping shifts on different sheets, local observations take priority, then backup order (newest first). Repeating a restore does not double-count hours.
+- Use an unmodified JobX history v1 UTF-8 JSON backup, at most 4 MiB, with 1–160 distinct sheets and 1–150 shifts per sheet. Invalid, partial, oversized or unsupported files are rejected as a whole. CSV is not a backup.
+
 ## Synthetic tests
 
 From the repository root with Node 20 or newer:
@@ -27,7 +38,7 @@ From the repository root with Node 20 or newer:
 node --test tests/history.test.js tests/legacy.test.js
 ```
 
-The fixtures use invented rows, local dates, independent storage snapshots, and in-memory message and popup events. They do not connect to JobX or exercise real browser rendering.
+Run both files as one gate. They cover the original 20 cases plus JSON round trips, validation, merge limits, worker ordering and popup confirmation. The fixtures use invented rows, local dates, independent storage snapshots, and in-memory message and popup events. They do not connect to JobX or exercise real browser rendering.
 
 ## Manual review checklist
 

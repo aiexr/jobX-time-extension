@@ -21,6 +21,160 @@ const observation = (tsId, shifts, jobTitle = ' Library  Assistant ') => ({
 });
 const saved = async s => H.summarize(await s.get(null), s.data.historySettings.epoch);
 
+const backupDay = '2024-02-29';
+const backupSheet = (tsId, minutes = 60) => ({
+  host: 'north.campus', tsId, jobTitle: 'Lab', hireId: 'A',
+  shifts: [shift(`${backupDay}|9:00am|10:00am|1`, backupDay, minutes)],
+});
+const backupText = (...snapshots) => JSON.stringify({ format: 'jobx-history', version: 1, snapshots });
+
+test('backup contains only retained current-epoch snapshots in precedence order, not local keys or metadata', async () => {
+  const s = storage();
+  const { epoch } = await H.configure(s, 'enable');
+  for (const id of ['one', 'two']) await H.capture(s, { ...backupSheet(id), complete: true });
+  await H.capture(s, { ...backupSheet('one', 35), complete: true });
+  const current = s.data[H.PREFIX + 'north.campus|one'];
+  current.extra = 'omit';
+  current.shifts[0].extra = 'omit';
+  s.data[H.PREFIX + 'older'] = { ...current, time: 1, jobTitle: 'Older' };
+  s.data[H.PREFIX + 'cleared'] = { ...current, epoch: 'old', sheet: 'north.campus|removed' };
+  s.data.timesheets = { cached: {} };
+  s.data.wagesByJob = { lab: {} };
+  await H.configure(s, 'disable');
+  const text = H.backupJSON(s.data);
+  assert.deepEqual(JSON.parse(text), JSON.parse(backupText(backupSheet('one', 35), backupSheet('two'))));
+  assert.equal(H.summarize(s.data, epoch).days.get(backupDay).minutes, 35);
+
+  const fresh = storage();
+  const preview = H.previewRestore(fresh.data, text);
+  assert.equal(preview.shifts, 1);
+  assert.equal(await H.restore(fresh, text, preview.revision), 2);
+  assert.equal(Object.hasOwn(fresh.data, H.SETTINGS), false);
+  assert.equal(H.summarize(fresh.data).days.get(backupDay).minutes, 35);
+  assert.equal(H.backupJSON(fresh.data), text);
+  await H.configure(fresh, 'enable');
+  assert.equal((await saved(fresh)).days.get(backupDay).minutes, 35);
+  await H.configure(fresh, 'clear');
+  assert.equal((await saved(fresh)).days.size, 0);
+});
+
+test('restore preserves local sheets and overlapping clocks, distinct occurrences and hires; repeating is a no-op', async () => {
+  const s = storage();
+  await H.configure(s, 'enable');
+  await H.capture(s, { ...backupSheet('same', 40), complete: true });
+  await H.configure(s, 'disable');
+  s.data.timesheets = { cache: { byDay: {} } };
+  s.data.wagesByJob = { lab: { hourlyWage: 10 } };
+  s.data.public = { enabled: false };
+  const before = structuredClone(s.data);
+  const text = backupText(
+    { ...backupSheet('same', 20), host: 'NORTH.CAMPUS', jobTitle: 'Renamed' },
+    { ...backupSheet('other'), jobTitle: '  LAB ', shifts: [
+      shift('09:00 AM | 10:00 AM | 1', backupDay, 60),
+      shift('09:00 AM | 10:00 AM | 2', backupDay, 25),
+    ] },
+    { ...backupSheet('__proto__', 10), hireId: 'B', jobTitle: 'constructor' },
+    { ...backupSheet('same', 15), host: 'south.campus' },
+    { ...backupSheet('second', 30), hireId: 'C' },
+  );
+  const p = H.previewRestore(s.data, text);
+  assert.deepEqual([p.adding, p.conflicts, p.overLimit], [4, 1, 0]);
+  assert.equal(await H.restore(s, text, p.revision), 4);
+  for (const [key, value] of Object.entries(before)) assert.deepEqual(s.data[key], value);
+  assert.equal((await saved(s)).days.get(backupDay).minutes, 40 + 25 + 10 + 15 + 30);
+  assert.equal(Object.hasOwn(s.data, H.PREFIX + 'north.campus|__proto__'), true);
+  const repeated = H.previewRestore(s.data, text);
+  assert.equal(repeated.adding, 0);
+  s.set = async () => assert.fail('a repeated restore must not write');
+  assert.equal(await H.restore(s, text, repeated.revision), 0);
+});
+
+test('restore validates the entire versioned file twice and never writes malformed or oversized data', async () => {
+  const s = storage();
+  let writes = 0;
+  s.set = async () => { writes++; };
+  const good = backupSheet('good');
+  const other = backupSheet('other');
+  const row = other.shifts[0];
+  const revision = H.previewRestore(s.data, backupText(good)).revision;
+  const malformed = [
+    null, {}, [], { ...other, host: 'bad..campus' }, { ...other, host: 'a'.repeat(254) },
+    { ...other, tsId: 1 }, { ...other, tsId: ' ' }, { ...other, tsId: 'bad|id' },
+    { ...other, tsId: 'a'.repeat(257) }, { ...other, jobTitle: 'Unknown job' },
+    { ...other, jobTitle: 'x'.repeat(513) }, { ...other, hireId: {} }, { ...other, hireId: '\u0000' },
+    { ...other, key: 'timesheets' }, { ...other, time: 99 }, { ...other, epoch: 'foreign' },
+    { ...other, ['__proto__']: { polluted: true } }, { ...other, shifts: [] },
+    { ...other, shifts: Array(151).fill(row) }, { ...other, shifts: [row, { ...row, id: '09:00 AM|10:00 AM|1' }] },
+    { ...good, host: 'NORTH.CAMPUS', tsId: ' good ' },
+    ...[null, { ...row, constructor: {} }, { ...row, dateKey: '2025-02-29', id: '9:00am|10:00am|1' },
+      { ...row, dateKey: '2024-02-28' }, { ...row, id: '13:00am|10:00am|1' }, { ...row, id: '9:00am|10:00am|2' },
+      { ...row, id: ' '.repeat(241) + row.id }, ...[0, 1441, 1.2, '60', false].map(minutes => ({ ...row, minutes })),
+    ].map(bad => ({ ...other, shifts: [bad] })),
+  ];
+  const file = JSON.parse(backupText(good));
+  const invalid = [
+    null, file, '', 'not json', '{', 'null', '[]', '{}', backupText(), JSON.stringify({ snapshots: [good] }),
+    ...[{ version: undefined }, { version: '1' }, { version: 2 }, { format: 'other' },
+      { ['__proto__']: { polluted: true } }, { historySettings: {} }, { wagesByJob: {} },
+    ].map(change => JSON.stringify({ ...file, ...change })),
+    ...malformed.map(item => backupText(good, item)),
+    backupText(...Array.from({ length: 161 }, (_, i) => backupSheet(String(i)))),
+    backupText(good).padEnd(H.MAX_BACKUP_BYTES + 1),
+  ];
+  for (const text of invalid) {
+    assert.throws(() => H.previewRestore(s.data, text), /Invalid or unsupported/);
+    await assert.rejects(H.restore(s, text, revision), /Invalid or unsupported/);
+  }
+  assert.equal(writes, 0);
+  assert.equal(Object.hasOwn(Object.prototype, 'polluted'), false);
+});
+
+test('backup limits count UTF-8 bytes; full sheets fit and the newest missing sheets fill only free slots', async () => {
+  const s = storage();
+  const full = { ...backupSheet('newest'), jobTitle: 'Café', shifts: Array.from({ length: 150 }, (_, i) =>
+    shift(`9:00am|10:00am|${i + 1}`, backupDay, 1)) };
+  const text = backupText(full, backupSheet('older'));
+  const atLimit = text + ' '.repeat(H.MAX_BACKUP_BYTES - Buffer.byteLength(text));
+  assert.equal(H.previewRestore({}, atLimit).shifts, 151);
+  assert.throws(() => H.previewRestore({}, atLimit + ' '), /Invalid or unsupported/);
+  const initial = backupText(...Array.from({ length: 159 }, (_, i) => backupSheet(String(i))));
+  await H.restore(s, initial, H.previewRestore(s.data, initial).revision);
+  const preview = H.previewRestore(s.data, text);
+  assert.deepEqual([preview.adding, preview.overLimit], [1, 1]);
+  await H.restore(s, text, preview.revision);
+  const retained = JSON.parse(H.backupJSON(s.data)).snapshots;
+  assert.equal(retained.length, 160);
+  assert.equal(retained.at(-1).tsId, 'newest');
+  assert.equal(retained.at(-1).shifts.length, 150);
+  assert.equal(H.previewRestore(s.data, text).adding, 0);
+});
+
+test('queued captures, clears and restores invalidate stale previews; a quota failure releases the queue', async () => {
+  const s = storage();
+  await H.configure(s, 'enable');
+  const text = backupText(backupSheet('one'));
+  const preview = () => H.previewRestore(s.data, text).revision;
+  const beforeCapture = preview();
+  await Promise.all([
+    H.capture(s, { ...backupSheet('local'), complete: true }),
+    assert.rejects(H.restore(s, text, beforeCapture), /History changed/),
+  ]);
+  const beforeClear = preview();
+  await Promise.all([
+    H.configure(s, 'clear'),
+    assert.rejects(H.restore(s, text, beforeClear), /History changed/),
+  ]);
+  assert.equal((await saved(s)).days.size, 0);
+  const set = s.set;
+  s.set = async () => { throw new Error('quota'); };
+  const revision = preview();
+  await assert.rejects(H.restore(s, text, revision), /quota/);
+  s.set = set;
+  assert.equal(await H.restore(s, text, revision), 1);
+  await assert.rejects(H.restore(s, text, revision), /History changed/);
+  assert.equal((await saved(s)).days.get(backupDay).minutes, 60);
+});
+
 test('opt-in only; no migration from rolling cache, and repeated observations never add hours', async () => {
   const s = storage();
   s.data.timesheets = { '7': { byDay: { '2025-02-01': 100 } } };

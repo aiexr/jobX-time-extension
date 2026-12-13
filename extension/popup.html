@@ -52,6 +52,16 @@
           <div id="period-totals"></div>
         </div>
         <small id="coverage"></small>
+        <details id="history-options" class="management">
+          <summary>History options · Backup and restore</summary>
+          <p>Backups contain sensitive timesheet and hire IDs, job titles and shift times for all saved jobs and years. No wages or pay-period cache. Keep the file private. Nothing is uploaded.</p>
+          <button type="button" id="backup-history" disabled>Back up history (JSON)</button>
+          <label for="restore-file">Restore a local JobX backup (up to 4 MiB)</label>
+          <input id="restore-file" type="file" accept=".json,application/json" />
+          <div id="restore-status" role="status"></div>
+          <button type="button" id="restore-confirm" hidden disabled>Confirm restore</button>
+          <button type="button" id="restore-cancel" hidden>Cancel</button>
+        </details>
       </section>
     </main>
     <footer role="status"><div id="history-status" class="status"></div><div id="status" class="status"></div></footer>

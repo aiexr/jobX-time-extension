@@ -4,6 +4,11 @@
   const SETTINGS = 'historySettings';
   const MAX_OBSERVATIONS = 160;
   const MAX_SHIFTS = 150;
+  const MAX_BACKUP_BYTES = 4 * 1024 * 1024;
+  const BACKUP_FORMAT = 'jobx-history';
+  // Before the first capture preference, restored sheets need a namespace
+  // without creating settings. First opt-in keeps it; clear always rotates it.
+  const INITIAL_EPOCH = 'initial';
 
   // All extension writes enter through the single MV3 worker. A failed operation
   // rejects its own caller, but must not block subsequent writes.
@@ -73,17 +78,21 @@
     return [...bySheet.values()].sort((a, b) => b.time - a.time || (a.key < b.key) - (a.key > b.key)).slice(0, MAX_OBSERVATIONS);
   }
 
-  function summarize(records, epoch) {
+  function summarize(records, epoch = INITIAL_EPOCH) {
+    return summarizeSheets(latest(records, epoch));
+  }
+
+  function summarizeSheets(sheets) {
     const days = new Map();
     const jobs = new Map();
     const seen = new Set();
     // Newest sheet wins if the same shift is also listed on a related sheet.
-    for (const record of latest(records, epoch)) {
+    for (const record of sheets) {
       const host = record.sheet.split('|', 1)[0].toLowerCase();
       const hire = record.hireId || '';
       const job = JSON.stringify([host, jobKey(record.jobTitle), hire]);
       for (const shift of record.shifts) {
-        const id = `${job}|${shift.dateKey}|${shiftKey(shift.id)}`;
+        const id = `${job}|${shift.dateKey}|${clockKey(shift)}`;
         if (seen.has(id)) continue;
         seen.add(id);
         if (!jobs.has(job)) jobs.set(job, { title: record.jobTitle, host, hire });
@@ -93,7 +102,7 @@
         days.set(shift.dateKey, day);
       }
     }
-    return { days, jobs };
+    return { days, jobs, shiftCount: seen.size };
   }
 
   function calendarKey(date) {
@@ -151,6 +160,142 @@
     return rows.join('\r\n') + '\r\n';
   }
 
+  // The parser includes the day in the ID; older clocks may omit it.
+  function clockKey(shift) {
+    const id = shiftKey(shift.id);
+    return id.startsWith(shift.dateKey + '|') ? id.slice(shift.dateKey.length + 1) : id;
+  }
+
+  function exactFields(value, names) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+      Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
+  }
+
+  function validText(value, limit) {
+    return typeof value === 'string' && value.length <= limit && !/[\p{Cc}\p{Cs}]/u.test(value);
+  }
+
+  function invalidBackup() {
+    throw new Error('Invalid or unsupported JobX history backup.');
+  }
+
+  function validateSnapshot(snapshot) {
+    const { host, tsId, jobTitle, hireId, shifts } = snapshot;
+    if (!validText(host, 253) || !host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)) ||
+        !validText(tsId, 256) || tsId.includes('|') || !validText(jobTitle, 512) || !validText(hireId, 256) ||
+        !Array.isArray(shifts) || !shifts.length || shifts.length > MAX_SHIFTS) invalidBackup();
+
+    const occurrences = new Map();
+    for (const shift of shifts) {
+      if (!exactFields(shift, ['id', 'dateKey', 'minutes']) || !validText(shift.id, 240) ||
+          typeof shift.dateKey !== 'string' || shift.dateKey.length !== 10 || shift.dateKey[0] === '0') invalidBackup();
+      const clock = clockKey(shift);
+      const match = /^((?:[1-9]|1[0-2]):[0-5]\d[ap]m\|(?:[1-9]|1[0-2]):[0-5]\d[ap]m)\|([1-9]\d{0,2})$/.exec(clock);
+      if (!match) invalidBackup();
+      const key = `${shift.dateKey}|${match[1]}`;
+      const count = (occurrences.get(key) || 0) + 1;
+      if (Number(match[2]) !== count) invalidBackup();
+      occurrences.set(key, count);
+    }
+    const observation = cleanObservation({ host, tsId, jobTitle, hireId, shifts, complete: true });
+    if (!observation) invalidBackup();
+    return observation;
+  }
+
+  function checkBackupSize(text) {
+    if (typeof text !== 'string' || !text.length || text.length > MAX_BACKUP_BYTES ||
+        new TextEncoder().encode(text).byteLength > MAX_BACKUP_BYTES) invalidBackup();
+  }
+
+  function backupJSON(records) {
+    const retained = latest(records, records[SETTINGS]?.epoch ?? INITIAL_EPOCH);
+    if (!retained.length) invalidBackup();
+    const snapshots = retained.map(record => {
+      const separator = record.sheet.indexOf('|');
+      if (separator < 1) invalidBackup();
+      const host = record.sheet.slice(0, separator);
+      const tsId = record.sheet.slice(separator + 1);
+      const { jobTitle, hireId, shifts } = validateSnapshot({
+        host, tsId, jobTitle: record.jobTitle, hireId: record.hireId || '',
+        shifts: record.shifts.map(({ id, dateKey, minutes }) => ({ id, dateKey, minutes })),
+      });
+      return { host, tsId, jobTitle, hireId, shifts };
+    });
+    // Array order carries recency. Never export storage keys, clocks of
+    // observation, epochs, settings or any other fields from local storage.
+    const text = JSON.stringify({ format: BACKUP_FORMAT, version: 1, snapshots });
+    checkBackupSize(text);
+    return text;
+  }
+
+  function parseBackup(text) {
+    checkBackupSize(text);
+    let file;
+    try { file = JSON.parse(text); }
+    catch { invalidBackup(); }
+    if (!exactFields(file, ['format', 'version', 'snapshots']) || file.format !== BACKUP_FORMAT || file.version !== 1 ||
+        !Array.isArray(file.snapshots) || !file.snapshots.length || file.snapshots.length > MAX_OBSERVATIONS) invalidBackup();
+    const seen = new Set();
+    return file.snapshots.map(snapshot => {
+      if (!exactFields(snapshot, ['host', 'tsId', 'jobTitle', 'hireId', 'shifts'])) invalidBackup();
+      const observation = validateSnapshot(snapshot);
+      if (seen.has(observation.sheet)) invalidBackup();
+      seen.add(observation.sheet);
+      return observation;
+    });
+  }
+
+  function restorePlan(records, sheets) {
+    const config = records[SETTINGS];
+    const epoch = config?.epoch ?? INITIAL_EPOCH;
+    const local = latest(records, epoch);
+    const known = new Set(local.map(record => record.sheet));
+    const additions = [];
+    let conflicts = 0;
+    for (const sheet of sheets) {
+      if (known.has(sheet.sheet)) conflicts++;
+      else if (local.length + additions.length < MAX_OBSERVATIONS) additions.push(sheet);
+    }
+    // Captures advance the newest time, restores increase the count, and
+    // configuration changes rotate generation, including clear and pause.
+    const revision = JSON.stringify([epoch, config?.generation, local.length, local[0]?.time]);
+    return { additions, conflicts, revision, epoch, oldest: local.at(-1)?.time };
+  }
+
+  function previewRestore(records, text) {
+    const sheets = parseBackup(text);
+    const { additions, conflicts, revision } = restorePlan(records, sheets);
+    const { days, jobs, shiftCount } = summarizeSheets(sheets);
+    let first = '', last = '';
+    for (const day of days.keys()) {
+      if (!first || day < first) first = day;
+      if (day > last) last = day;
+    }
+    return {
+      revision, sheets: sheets.length, jobs: jobs.size, shifts: shiftCount, days: days.size, first, last,
+      adding: additions.length, conflicts, overLimit: sheets.length - conflicts - additions.length,
+    };
+  }
+
+  function restore(storage, text, revision) {
+    return enqueueWrite(async () => {
+      const sheets = parseBackup(text);
+      const records = await storage.get(null);
+      const plan = restorePlan(records, sheets);
+      if (revision !== plan.revision) throw new Error('History changed. Preview the file again.');
+      if (!plan.additions.length) return 0;
+      // Put imports below every local sheet, preserving file order even for
+      // overlaps. A single set commits the batch without removing local data.
+      let time = plan.oldest ?? Date.now() * 1000;
+      const batch = Object.create(null);
+      for (const observation of plan.additions) {
+        batch[PREFIX + observation.sheet] = { ...observation, epoch: plan.epoch, time: --time };
+      }
+      await storage.set(batch);
+      return plan.additions.length;
+    });
+  }
+
   function capture(storage, input, generation) {
     return enqueueWrite(async () => {
       const observation = cleanObservation(input);
@@ -178,9 +323,14 @@
     return enqueueWrite(async () => {
       const old = (await storage.get(SETTINGS))[SETTINGS];
       const clear = action === 'clear';
+      let epoch = clear ? null : old?.epoch;
+      if (!clear && !epoch) {
+        const all = await storage.get(null);
+        if (Object.keys(all).some(key => key.startsWith(PREFIX) && all[key]?.epoch === INITIAL_EPOCH)) epoch = INITIAL_EPOCH;
+      }
       const next = {
         enabled: clear ? old?.enabled === true : action === 'enable',
-        epoch: clear || !old?.epoch ? crypto.randomUUID() : old.epoch,
+        epoch: epoch || crypto.randomUUID(),
         generation: crypto.randomUUID(),
       };
       await storage.set({ [SETTINGS]: next });
@@ -192,6 +342,10 @@
     });
   }
 
-  root.JobXHistory = { PREFIX, SETTINGS, MAX_OBSERVATIONS, MAX_SHIFTS, localDay, calendarKey, weekStart, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV, capture, configure, enqueueWrite };
+  root.JobXHistory = {
+    PREFIX, SETTINGS, MAX_OBSERVATIONS, MAX_SHIFTS, MAX_BACKUP_BYTES,
+    localDay, calendarKey, weekStart, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV,
+    backupJSON, previewRestore, restore, capture, configure, enqueueWrite,
+  };
   if (typeof module !== 'undefined') module.exports = root.JobXHistory;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
