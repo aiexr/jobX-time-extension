@@ -1,43 +1,38 @@
 # JobX Timesheet Hours
 
-A Chrome/Edge extension that reads your JobX timesheets and visualizes hours across a 2-week chart. It is built for quickly checking totals, comparing multiple jobs, and tracking a pay period without leaving the browser.
+A local Chrome/Edge extension. **Pay period** opens by default. It groups shifts by day in a Sunday-start, 14-day chart, combines saved jobs in that window, and shows weekly subtotals. Estimated earnings use only jobs with a wage read from the dashboard. **History** is optional and separate from the rolling pay-period cache.
 
-JobX is a student employment timesheet platform by NGWebSolutions, used by many universities.
+## Load unpacked
 
-- Sums logged hours per day from the timesheet table
-- Renders a 14-day bar chart starting from the Sunday on or before your earliest entry
-- Combines stored timesheets across multiple jobs into one view
-- Shows per-job legend totals and weekly subtotals
-- Highlights the current day
-- Shows a summary with total hours, days worked, and average per worked day
-- Stores timesheets locally so you can revisit and manage them from the popup
-- Works on any school's JobX instance
-- Runs locally in the browser
+1. On the browser’s extensions page, enable Developer mode and load the `extension` directory unpacked. If updating an existing copy, reload the extension and refresh any already-open timesheet or dashboard tabs.
+2. Open the popup on the JobX dashboard to save displayed wages. Open it on each timesheet to update the chart. A blank sheet can show its cached entries. A submitted or locked blank sheet whose last saved entry predates this week drops out of the rolling cache.
+3. To record history, choose **History → Save observed timesheets**. Then **open the popup on each timesheet** you want to save. Visiting a page alone does not record it. Previously cached hours and blank-page fallbacks are not imported.
 
-## Screenshot
-![preview](preview.png)
+## Saved history
 
-## Installation
-Chrome Web Store
-https://chromewebstore.google.com/detail/jobx-timesheet-hours/bihddccjfhaddcbeokhjhmaceahjieml?pli=1
+- **All-time saved** and the first/last shift dates cover the selected job across all retained years. They are not lifetime JobX totals or proof of continuous coverage. A dash means no saved hours, not a day off.
+- Filter by job and year for totals, work-day count, busiest week, and the daily heatmap. Scroll within a 12-week window; **Earlier** and **Later** page through windows starting from the most recent saved day. Windows stop at the selected year’s boundary. Choose a day for the job breakdown and its Sunday-start week and calendar month totals. A week crossing the year boundary counts only days in the filter.
+- **Export CSV** writes a local file with one row per saved day and job, including campus, hire ID when available, and minutes. It includes the entire job/year filter, not just the displayed weeks. Text is quoted and spreadsheet formula prefixes are escaped. Treat exported files as personal data; clearing history does not delete them.
+- Pause capture to keep existing hours without recording edits. **Clear history** clears all jobs and years after confirmation, without changing capture on/off, wages, or the pay-period cache.
 
-Or from releases:
-1. [Download](https://github.com/aiexr/jobX-time-extension/releases) the `extension` folder from this repository
-2. Extract to a folder
-3. Open `chrome://extensions` (or `edge://extensions`)
-4. Enable **Developer mode** (top right toggle)
-5. Click **Load unpacked** and select the folder `extension`.
-6. Enable the extension
+A complete nonempty observation replaces the prior snapshot for that campus and timesheet ID. Empty, incomplete, unidentified or oversized sheets do not replace it. Removing every row from a sheet therefore does not erase the previous snapshot. History matches overlapping rows by campus, normalized hire title, hire ID when displayed, local date, clock range and repeated-row number. The newest observation wins for a matching shift. Without a hire ID, same-title positions on one campus cannot be distinguished. Changing a clock range on one of several overlapping sheets can leave the other sheet’s old range until it too is refreshed.
 
-## Usage
-1. Open your JobX timesheet (URL contains `tsx_stumanagetimesheet.aspx`)
-2. Click the extension icon in the toolbar
-3. The popup reads the current timesheet and stores it locally
-4. If you have opened multiple JobX timesheets, the popup combines them into one 14-day view
-5. Review totals, weekly subtotals, and the per-job legend
-6. Use **Stored timesheets** in the popup to remove saved timesheets you no longer want included
+Coverage is limited to the **160 most recently saved distinct sheets**, **150 shifts per sheet**. Older sheets can fall out of the totals. No extra permissions, external services, network requests or dependencies are needed. Extension storage stays in the local browser profile.
 
-## Compatible with
-- Manifest V3
-- Chrome, Edge, Brave, and other Chromium-based browsers
-- Any JobX instance served from `*.studentemployment.ngwebsolutions.com`
+## Synthetic tests
+
+From the repository root with Node 20 or newer:
+
+```text
+node --test tests/history.test.js tests/legacy.test.js
+```
+
+The fixtures use invented rows, local dates, independent storage snapshots, and in-memory message and popup events. They do not connect to JobX or exercise real browser rendering.
+
+## Manual review checklist
+
+- Load unpacked and refresh test tabs. Check the default 14 days, two jobs on the same day, multiple shifts, both weekly totals, and estimates before/after dashboard wage sync. Open two popups close together and remove one saved sheet; unrelated jobs should remain. Check submitted blank fallback and stale locked expiry.
+- Start with only a pay-period cache. History should be empty. Enable, reopen a sheet twice, then edit a shift and reopen. Check replacement, overlapping sheets, distinct jobs, and the first/last actual shift dates. Confirm a blank or partially recognizable sheet cannot overwrite a saved one.
+- Filter across two years, including a week spanning New Year. Compare work days, busiest week, week/month totals and per-job details. Scroll, page earlier/later, and use Tab and Enter or Space on both filled and empty days. Focus should stay on the activated date. Review at narrow width and with reduced motion.
+- Export a filtered CSV, including a job with punctuation or a formula-like title. Inspect as plain text for quoting, one row per day/job, and inclusion of matching dates outside the current window. Check that an empty filter disables export.
+- Pause, reopen an edited sheet and confirm no change. Cancel, then confirm clear; check that wages and the pay-period chart remain. Check that a storage error remains visible even when the pay-period parse succeeds.

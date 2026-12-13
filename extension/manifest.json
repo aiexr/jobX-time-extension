@@ -3,6 +3,7 @@
   "name": "JobX Timesheet Hours",
   "version": "0.2.1",
   "description": "Track JobX timesheet hours across multiple jobs with a 2-week chart, totals, and saved timesheets.",
+  "background": { "service_worker": "worker.js" },
   "action": {
     "default_popup": "popup.html",
     "default_title": "JobX Timesheet Hours",

@@ -1,23 +1,61 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>JobX Timesheet Hours</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>JobX · Hours</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <header>
-      <h1>Biweekly Hours</h1>
-      <div id="job-title" class="job-title"></div>
-      <div id="summary" class="summary"></div>
-      <div id="legend" class="legend"></div>
+    <header class="masthead">
+      <h1>JobX Hours</h1>
+      <nav class="tabs" aria-label="Views">
+        <button type="button" id="period-tab" class="selected" aria-controls="period-view" aria-current="page">Pay period</button>
+        <button type="button" id="history-tab" aria-controls="history-view">History</button>
+      </nav>
     </header>
-    <main id="chart" class="chart"></main>
-    <details id="management" class="management">
-      <summary>Stored timesheets</summary>
-      <div id="timesheet-list"></div>
-    </details>
-    <footer id="status" class="status"></footer>
+    <main>
+      <section id="period-view" aria-label="Two-week pay period">
+        <div id="job-title" class="job-title"></div>
+        <div id="summary" class="summary"></div>
+        <div id="legend" class="legend"></div>
+        <div id="chart" class="chart"></div>
+        <details id="management" class="management">
+          <summary>Stored timesheets <span>Current period only</span></summary>
+          <div id="timesheet-list"></div>
+        </details>
+      </section>
+      <section id="history-view" hidden aria-label="Saved history">
+        <div class="capture">
+          <label><input id="capture-toggle" type="checkbox" disabled /> Save observed timesheets</label>
+          <button type="button" id="export-history" disabled>Export CSV</button>
+          <button type="button" id="clear-history" class="clear" disabled>Clear history</button>
+        </div>
+        <div class="controls">
+          <label for="job-scope">Job</label><select id="job-scope"><option value="">All saved jobs</option></select>
+          <label for="year-scope">Year</label><select id="year-scope"><option value="">All years</option></select>
+        </div>
+        <dl class="history-summary">
+          <div><dt>All-time saved</dt><dd id="saved-total"></dd></div>
+          <div><dt>First – last saved shift</dt><dd id="saved-bounds"></dd></div>
+          <div><dt>Work days</dt><dd id="work-days"></dd></div>
+        </dl>
+        <div id="history-summary"></div>
+        <div class="history-nav">
+          <button id="older-days" type="button" aria-label="Previous 12 weeks">← Earlier</button>
+          <span id="history-range"></span>
+          <button id="newer-days" type="button" aria-label="Next 12 weeks">Later →</button>
+        </div>
+        <div id="heatmap" class="heatmap" aria-label="Saved hours by day"></div>
+        <div class="day-detail" aria-live="polite">
+          <div id="day-detail"></div>
+          <div id="period-totals"></div>
+        </div>
+        <small id="coverage"></small>
+      </section>
+    </main>
+    <footer role="status"><div id="history-status" class="status"></div><div id="status" class="status"></div></footer>
+    <script src="history.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

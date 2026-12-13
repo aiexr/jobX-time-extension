@@ -1,7 +1,5 @@
 (() => {
   const DATE_RE = /(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday),\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),\s+(\d{4})/;
-  const DURATION_RE = /(?:(\d+)\s*hrs?)?\s*(?:(\d+)\s*mins?)?/i;
-
   const MONTHS = {
     January: 0, February: 1, March: 2, April: 3, May: 4, June: 5,
     July: 6, August: 7, September: 8, October: 9, November: 10, December: 11,
@@ -11,7 +9,9 @@
     const m = text.match(DATE_RE);
     if (!m) return null;
     const [, , monthName, day, year] = m;
-    return new Date(Number(year), MONTHS[monthName], Number(day));
+    const date = new Date(Number(year), MONTHS[monthName], Number(day));
+    const valid = date.getFullYear() === Number(year) && date.getMonth() === MONTHS[monthName] && date.getDate() === Number(day);
+    return { date, valid };
   }
 
   function parseDuration(text) {
@@ -29,32 +29,39 @@
     return 0;
   }
 
-  function isEntryRow(text) {
-    // Real entries have an "Edit" and "Delete" action and a time range
-    return /\bEdit\b/.test(text) && /\bDelete\b/.test(text) &&
-           /(AM|PM)\s*\d{1,2}:\d{2}\s*(AM|PM)/i.test(text.replace(/\s+/g, ' '));
-  }
-
   function extractEntries() {
     const entries = [];
-    const rows = document.querySelectorAll('tr');
-    rows.forEach((row) => {
+    const shifts = [];
+    let complete = true;
+    const occurrences = new Map();
+    document.querySelectorAll('tr').forEach((row) => {
       const text = row.innerText || row.textContent || '';
-      if (!isEntryRow(text)) return;
-      const date = parseDate(text);
-      if (!date) return;
-      // The duration appears just before "Edit Delete"
-      const beforeActions = text.split(/Edit\s+Delete/i)[0];
-      // Look at the tail of beforeActions — duration is last token before actions
-      const tail = beforeActions.slice(-40);
-      const hours = parseDuration(tail);
-      if (hours <= 0) return;
-      entries.push({
-        dateKey: toKey(date),
-        hours,
-      });
+      if (!/\bEdit\b/.test(text) || !/\bDelete\b/.test(text)) return;
+      const line = text.replace(/\s+/g, ' ');
+      const parsed = parseDate(text);
+      const hours = parseDuration(text.split(/Edit\s+Delete/i)[0].slice(-40));
+      // Preserve the original visible parser, including its loose start time
+      // and Date rollover behavior. History never gates pay-period entries.
+      if (!parsed || hours <= 0 || !/(AM|PM)\s*\d{1,2}:\d{2}\s*(AM|PM)/i.test(line)) {
+        complete = false;
+        return;
+      }
+      const dateKey = toKey(parsed.date);
+      entries.push({ dateKey, hours });
+
+      const range = line.match(/\b(0?[1-9]|1[0-2]):([0-5]\d)\s*([AP]M)\s*(0?[1-9]|1[0-2]):([0-5]\d)\s*([AP]M)\b/i);
+      if (!parsed.valid || !range || !Number.isFinite(hours) || hours > 24) {
+        complete = false;
+        return;
+      }
+      const start = `${Number(range[1])}:${range[2]}${range[3].toLowerCase()}`;
+      const end = `${Number(range[4])}:${range[5]}${range[6].toLowerCase()}`;
+      const base = `${dateKey}|${start}|${end}`;
+      const count = (occurrences.get(base) || 0) + 1;
+      occurrences.set(base, count);
+      shifts.push({ id: `${base}|${count}`, dateKey, minutes: Math.round(hours * 60) });
     });
-    return entries;
+    return { entries, shifts, complete };
   }
 
   function toKey(date) {
@@ -96,20 +103,6 @@
     return { days, startKey: toKey(start) };
   }
 
-  function latestStoredDate(ts) {
-    const keys = Object.keys(ts && ts.byDay || {}).sort();
-    if (keys.length === 0) return null;
-    const [y, m, d] = keys[keys.length - 1].split('-').map(Number);
-    return new Date(y, m - 1, d);
-  }
-
-  function startOfCurrentWeek() {
-    const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    start.setDate(start.getDate() - start.getDay());
-    return start;
-  }
-
   function isSubmittedOrLocked() {
     return /\b(sent|submitted|approved|locked|pending approval)\b/i.test(document.body.innerText || '');
   }
@@ -122,10 +115,10 @@
     return null;
   }
 
-  function getJobTitle() {
+  function hireField(name) {
     const labels = document.querySelectorAll('label');
     for (const label of labels) {
-      if (label.textContent.trim() === 'Hire Title') {
+      if (label.textContent.trim() === name) {
         const parent = label.parentElement;
         if (parent) {
           const span = parent.querySelector('span');
@@ -133,16 +126,12 @@
         }
       }
     }
-    return 'Unknown Job';
+    return '';
   }
 
   function getPayPeriod() {
     const h3 = document.querySelector('#pp-tab h3');
     return h3 ? h3.textContent.trim() : '';
-  }
-
-  function normalizeJobTitle(title) {
-    return String(title || '').trim().toLowerCase().replace(/\s+/g, ' ');
   }
 
   function parseWage(text) {
@@ -170,68 +159,25 @@
     return wages;
   }
 
-  async function saveTimesheet(tsId, jobTitle, payPeriod, entries, byDay) {
-    if (!tsId) return;
-    const result = await chrome.storage.local.get('timesheets');
-    const timesheets = result.timesheets || {};
-    const startOfWeek = startOfCurrentWeek();
-
-    if (!byDay || Object.keys(byDay).length === 0) {
-      const existing = timesheets[tsId];
-      const latestDate = latestStoredDate(existing);
-      if (latestDate && latestDate < startOfWeek && isSubmittedOrLocked()) {
-        delete timesheets[tsId];
-        await chrome.storage.local.set({ timesheets });
-        return null;
-      }
-      return existing || null;
-    }
-
-    for (const id of Object.keys(timesheets)) {
-      const latestDate = latestStoredDate(timesheets[id]);
-      if (id !== tsId && latestDate && latestDate < startOfWeek) delete timesheets[id];
-    }
-    timesheets[tsId] = {
-      tsId,
-      jobTitle,
-      payPeriod,
-      lastUpdated: new Date().toISOString(),
-      entries,
-      byDay,
-    };
-    await chrome.storage.local.set({ timesheets });
-    return timesheets[tsId];
-  }
-
-  async function saveWages(wages) {
-    if (!wages || wages.length === 0) return;
-    const result = await chrome.storage.local.get('wagesByJob');
-    const wagesByJob = result.wagesByJob || {};
-
-    wages.forEach((w) => {
-      const key = normalizeJobTitle(w.jobTitle);
-      if (!key) return;
-      wagesByJob[key] = {
-        jobTitle: w.jobTitle,
-        hourlyWage: w.hourlyWage,
-        lastUpdated: new Date().toISOString(),
-      };
-    });
-
-    await chrome.storage.local.set({ wagesByJob });
+  async function write(message) {
+    const result = await chrome.runtime.sendMessage(message);
+    if (!result?.ok) throw new Error(result?.error || 'Local storage unavailable');
+    return result.value;
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg && msg.type === 'GET_TIMESHEET_DATA') {
       try {
-        const entries = extractEntries();
+        const { entries, shifts, complete } = extractEntries();
         const byDay = aggregate(entries);
         const win = buildTwoWeekWindow(byDay);
         const tsId = getTsId();
-        const jobTitle = getJobTitle();
+        const jobTitle = hireField('Hire Title') || 'Unknown Job';
         const payPeriod = getPayPeriod();
-        let response = { ok: true, entries, byDay, window: win, tsId, jobTitle, payPeriod };
-        saveTimesheet(tsId, jobTitle, payPeriod, entries, byDay)
+        const observation = { tsId, host: window.location.hostname, jobTitle, hireId: hireField('Hire ID'), shifts, complete };
+        let response = { ok: true, entries, byDay, window: win, tsId, jobTitle, payPeriod, observation };
+        const save = tsId ? write({ type: 'SAVE_TIMESHEET', tsId, jobTitle, payPeriod, entries, byDay, submitted: !entries.length && isSubmittedOrLocked() }) : Promise.resolve();
+        save
           .then((stored) => {
             if (stored && entries.length === 0 && stored.byDay) {
               response = {
@@ -244,6 +190,7 @@
               };
             }
           })
+          .catch(error => { response.cacheError = error.message; })
           .finally(() => sendResponse(response));
       } catch (err) {
         sendResponse({ ok: false, error: String(err && err.message || err) });
@@ -254,8 +201,9 @@
     if (msg && msg.type === 'GET_WAGE_DATA') {
       try {
         const wages = extractDashboardWages();
-        saveWages(wages)
-          .finally(() => sendResponse({ ok: true, wages, count: wages.length }));
+        const save = wages.length ? write({ type: 'SAVE_WAGES', wages }) : Promise.resolve();
+        save.then(() => sendResponse({ ok: true, wages, count: wages.length }),
+          error => sendResponse({ ok: false, error: error.message }));
       } catch (err) {
         sendResponse({ ok: false, error: String(err && err.message || err) });
       }

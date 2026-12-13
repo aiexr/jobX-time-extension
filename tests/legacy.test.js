@@ -1,0 +1,274 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const vm = require('node:vm');
+const { webcrypto } = require('node:crypto');
+const H = require('../extension/history.js');
+const manifest = require('../extension/manifest.json');
+const source = name => readFileSync(join(__dirname, '../extension', name), 'utf8');
+
+// Wednesday, local time. Every save (even after worker restart) has the same clock.
+class FixedDate extends Date {
+  constructor(...args) { super(...(args.length ? args : [FixedDate.now()])); }
+  static now() { return new Date(2025, 2, 12, 12).getTime(); }
+}
+
+function channel() {
+  let receive;
+  return {
+    onMessage: { addListener(listener) { receive = listener; } },
+    sendMessage(message) {
+      return new Promise((resolve, reject) => {
+        const async = receive(structuredClone(message), {}, result => resolve(structuredClone(result)));
+        if (!async) reject(new Error('No listener for ' + message.type));
+      });
+    },
+  };
+}
+
+function extension() {
+  const data = {};
+  // Independent reads must return independent snapshots: shared objects mask lost updates.
+  const local = {
+    async get(keys) {
+      return structuredClone(keys === null ? data : Object.fromEntries([keys].flat().map(key => [key, data[key]])));
+    },
+    async set(values) { Object.assign(data, structuredClone(values)); },
+    async remove(keys) { for (const key of [keys].flat()) delete data[key]; },
+  };
+  const chrome = { storage: { local } };
+  function restart() {
+    chrome.runtime = channel();
+    const worker = vm.createContext({ chrome, Date: FixedDate, crypto: webcrypto });
+    worker.importScripts = name => vm.runInContext(source(name), worker);
+    vm.runInContext(source(manifest.background.service_worker), worker);
+  }
+  restart();
+  return { chrome, data, local, restart, request: message => chrome.runtime.sendMessage(message) };
+}
+
+const sun = 'Sunday, March 9, 2025';
+const sat = 'Saturday, March 22, 2025';
+const row = (date, duration, times = '9:00 AM 10:00 AM') => `${date} ${times} ${duration} Edit Delete`;
+
+function sheet(ext, id, title, rows, status = '', wages = []) {
+  const page = channel();
+  const labels = Object.entries({ 'Hire Title': title }).map(([textContent, value]) => ({
+    textContent, parentElement: { querySelector: () => ({ textContent: value }) },
+  }));
+  const document = {
+    body: { innerText: status },
+    querySelectorAll: selector => selector === 'label' ? labels : rows.map(innerText => ({ innerText })),
+    querySelector(selector) {
+      if (selector === '#pp-tab h3') return { textContent: 'March 9 – March 22' };
+      if (selector === '#currHireTable') return {
+        querySelectorAll: () => wages.map(([job, rate]) => ({
+          querySelector: name => ({ textContent: name.startsWith('th') ? job : rate }),
+        })),
+      };
+    },
+  };
+  const window = { location: { hostname: 'north.campus', search: `?tsID=${id}` } };
+  const chrome = { runtime: { onMessage: page.onMessage, sendMessage: ext.request } };
+  vm.runInNewContext(source('content.js'), { chrome, document, window, URLSearchParams, Date: FixedDate });
+  return page.sendMessage({ type: wages.length ? 'GET_WAGE_DATA' : 'GET_TIMESHEET_DATA' });
+}
+
+// Small event/element surface to exercise the actual popup entry point in Node.
+async function popup(ext, response) {
+  const document = { activeElement: null };
+  class Element {
+    children = [];
+    events = {};
+    dataset = {};
+    style = {};
+    flags = new Set();
+    classList = {
+      add: key => this.flags.add(key), remove: key => this.flags.delete(key),
+      toggle: (key, on) => on ? this.flags.add(key) : this.flags.delete(key),
+    };
+    constructor(text = '', value = '') { this.textContent = text; this.value = value; }
+    set innerHTML(text) { this.html = text; this.children = []; }
+    get innerHTML() { return this.html ?? this.textContent; }
+    get firstElementChild() { return this.children[0]; }
+    get lastElementChild() { return this.children.at(-1); }
+    append(...items) { this.children.push(...items); }
+    appendChild(item) { this.append(item); }
+    add(option) { this.append(option); }
+    replaceChildren(...items) {
+      if (this.contains(document.activeElement)) document.activeElement = null;
+      this.children = items;
+    }
+    contains(item) { return this.children.includes(item); }
+    setAttribute(name, value) { this[name] = value; }
+    removeAttribute(name) { delete this[name]; }
+    addEventListener(name, callback) { this.events[name] = callback; }
+    focus() { document.activeElement = this; }
+    scrollIntoView() { this.scrolled = true; }
+    querySelectorAll() { return []; }
+  }
+  const elements = new Map();
+  document.createElement = () => new Element();
+  document.getElementById = id => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  };
+  const tabs = {
+    query: async () => [{ id: 1, url: 'tsx_stumanagetimesheet.aspx' }],
+    sendMessage: async () => response,
+  };
+  const context = vm.createContext({ chrome: { ...ext.chrome, tabs }, document, Option: Element, Date: FixedDate });
+  vm.runInContext(source('history.js'), context);
+  await vm.runInContext(source('popup.js'), context);
+  return { get: document.getElementById, document };
+}
+
+test('legacy visible parser accepts loose times, rollover and long durations without recording a partial history snapshot', async () => {
+  const ext = extension();
+  const response = await sheet(ext, '10', 'Library', [
+    row(sun, '1 hr 33 mins'), row(sun, '45 mins', '9 AM 9:45 AM'),
+    row('Friday, February 29, 2025', '2 hrs'), row(sat, '25 hrs'),
+    row(sat, '1 hr', '9:00 AM - 10:00 AM'), row(sun, '0 mins'), 'Summary 1 hr Edit',
+  ]);
+  assert.deepEqual(response.entries, [
+    { dateKey: '2025-03-09', hours: 1 + 33 / 60 }, { dateKey: '2025-03-09', hours: 0.75 },
+    { dateKey: '2025-03-01', hours: 2 }, { dateKey: '2025-03-22', hours: 25 },
+  ]);
+  assert.equal(response.byDay['2025-03-09'], 2.3);
+  assert.equal(response.observation.complete, false);
+  assert.equal(H.cleanObservation(response.observation), null);
+  assert.deepEqual(ext.data.timesheets['10'].entries, response.entries);
+});
+
+test('concurrent classic saves and removal preserve every unrelated job and the legacy schema', async () => {
+  const ext = extension();
+  await sheet(ext, 'old', 'Old', [row(sun, '2 hrs')]);
+  await Promise.all([
+    sheet(ext, 'one', 'Library', [row(sun, '1 hr')]),
+    ext.request({ type: 'REMOVE_TIMESHEET', tsId: 'old' }),
+    sheet(ext, 'two', 'Lab', [row(sat, '30 mins')]),
+    sheet(ext, '__proto__', 'Desk', [row(sun, '2 hrs')]),
+  ]);
+  assert.deepEqual(Object.keys(ext.data.timesheets).sort(), ['__proto__', 'one', 'two']);
+  assert.equal(ext.data.timesheets.__proto__.jobTitle, 'Desk');
+  assert.deepEqual(ext.data.timesheets.one, {
+    tsId: 'one', jobTitle: 'Library', payPeriod: 'March 9 – March 22',
+    lastUpdated: new FixedDate().toISOString(), entries: [{ dateKey: '2025-03-09', hours: 1 }],
+    byDay: { '2025-03-09': 1 },
+  });
+  assert.equal(ext.data.timesheets.two.byDay['2025-03-22'], 0.5);
+  assert.equal(ext.data.historySettings, undefined);
+});
+
+test('blank submitted current sheet falls back without importing cached entries; only past locked sheets expire', async () => {
+  const ext = extension();
+  const initial = await sheet(ext, 'a', 'Lab', [row(sun, '45 mins')]);
+  const blank = await sheet(ext, 'a', '', [], 'Submitted');
+  assert.deepEqual(blank.entries, initial.entries);
+  assert.deepEqual(blank.window, initial.window);
+  assert.equal(blank.jobTitle, 'Lab');
+  assert.equal(blank.observation.shifts.length, 0);
+  assert.equal(H.cleanObservation(blank.observation), null);
+  const old = await sheet(ext, 'b', 'Desk', [row('Saturday, March 8, 2025', '30 mins')]);
+  assert.deepEqual((await sheet(ext, 'b', '', [])).entries, old.entries);
+  assert.deepEqual((await sheet(ext, 'b', '', [], 'Pending approval')).entries, []);
+  assert.deepEqual(Object.keys(ext.data.timesheets), ['a']);
+  await sheet(ext, 'c', 'Desk', [row('Saturday, March 8, 2025', '15 mins')]);
+  await sheet(ext, 'd', 'Tutor', [row(sat, '10 mins')]);
+  assert.deepEqual(Object.keys(ext.data.timesheets), ['a', 'd']);
+});
+
+test('combined Sunday–Saturday fortnight: same-day grouped shifts, both job bars, weekly subtotals and wages', async () => {
+  const ext = extension();
+  await Promise.all([
+    sheet(ext, '', '', [], '', [[' LIBRARY  assistant ', '$20.00']]),
+    sheet(ext, '', '', [], '', [['Desk', '15.00'], ['__proto__', '$12']]),
+  ]);
+  assert.equal(ext.data.wagesByJob.__proto__.hourlyWage, 12);
+  await sheet(ext, 'b', 'Desk', [row(sun, '1 hr'), row(sat, '2 hrs'), row('Sunday, March 23, 2025', '8 hrs')]);
+  const response = await sheet(ext, 'a', 'Library Assistant', [
+    row(sun, '1 hr 30 mins'), row(sun, '30 mins', '2:00 PM 2:30 PM'), row(sat, '1 hr'),
+  ]);
+  assert.equal(response.window.startKey, '2025-03-09');
+  assert.equal(response.window.days.length, 14);
+  assert.equal(response.window.days.at(-1).key, '2025-03-22');
+  const { get } = await popup(ext, response);
+  const chart = get('chart').children;
+  assert.equal(chart.length, 16);
+  for (const index of [0, 14]) {
+    assert.match(chart[index].innerHTML, />3h</);
+    assert.equal(chart[index].innerHTML.match(/class="bar-seg"/g).length, 2);
+  }
+  assert.match(chart[7].innerHTML, />3h<.*\$55\.00/);
+  assert.match(chart[15].innerHTML, />3h<.*\$50\.00/);
+  assert.match(get('legend').innerHTML, /Library Assistant .*3h.*Desk .*3h/);
+  assert.equal(get('summary').textContent, '6h total · 2 days worked · avg 3h/day · est $105.00');
+  assert.equal(get('saved-total').textContent, 'No saved hours');
+});
+
+test('three twenty-minute jobs make a full hour without rounding each bar first', async () => {
+  const ext = extension();
+  await sheet(ext, 'a', 'A', [row(sun, '20 mins')]);
+  await sheet(ext, 'b', 'B', [row(sun, '20 mins')]);
+  const response = await sheet(ext, 'c', 'C', [row(sun, '20 mins')]);
+  const { get } = await popup(ext, response);
+  assert.match(get('summary').textContent, /^1h total/);
+  assert.match(get('chart').firstElementChild.innerHTML, />1h</);
+});
+
+test('same-clock edits across worker restarts win deterministically; identical formatted shifts deduplicate', async () => {
+  const ext = extension();
+  const { generation } = (await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' })).value;
+  const capture = async (id, duration, times) => {
+    const { observation } = await sheet(ext, id, 'Lab', [row(sun, duration, times)]);
+    return ext.request({ type: 'CAPTURE_HISTORY', observation, generation });
+  };
+  await capture('z', '1 hr', '09:00 AM 10:00 AM');
+  ext.restart();
+  await capture('a', '45 mins', '9:00am 10:00am');
+  const current = () => H.summarize(ext.data, ext.data.historySettings.epoch).days.get('2025-03-09');
+  assert.equal(current().minutes, 45);
+  await Promise.all([capture('a', '40 mins'), capture('a', '35 mins')]);
+  assert.equal(current().minutes, 35);
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'clear' });
+  assert.equal((await capture('a', '30 mins')).value, false);
+  assert.equal(current(), undefined);
+});
+
+test('day activation retains keyboard focus; changing year scopes grid and details but not all-time hours', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  const response = await sheet(ext, 'a', 'Lab', [row(sun, '1 hr'), row('Tuesday, December 31, 2024', '30 mins')]);
+  const { get, document } = await popup(ext, response);
+  const grid = get('heatmap');
+  assert.equal(grid.children.length, 84);
+  const button = grid.lastElementChild;
+  button.focus();
+  button.events.click();
+  assert.equal(document.activeElement, button);
+  assert.equal(button['aria-pressed'], 'true');
+  assert.match(get('day-detail').textContent, /Lab .*1h/);
+  const blank = grid.children[1];
+  blank.events.click();
+  assert.match(get('day-detail').textContent, /No saved hours/);
+  assert.equal(button['aria-pressed'], 'false');
+  get('year-scope').value = '2024';
+  get('year-scope').events.change();
+  assert.equal(get('saved-total').textContent, '1h 30m');
+  assert.match(get('history-summary').textContent, /2024: 30m/);
+  assert.equal(get('work-days').textContent, 1);
+  assert.match(get('period-totals').textContent, /2024-12: 30m/);
+  assert.equal(grid.lastElementChild.dataset.day, '2024-12-31');
+});
+
+test('a history storage failure remains visible alongside successful pay-period parsing', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  const response = await sheet(ext, 'a', 'Lab', [row(sun, '1 hr')]);
+  ext.local.set = async () => { throw new Error('storage full'); };
+  const { get } = await popup(ext, response);
+  assert.match(get('history-status').textContent, /could not be saved: storage full/);
+  assert.match(get('status').textContent, /Parsed 1 entry/);
+  assert.match(get('summary').textContent, /1h total/);
+});

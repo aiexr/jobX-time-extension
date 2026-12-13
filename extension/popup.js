@@ -2,18 +2,215 @@ const chartEl = document.getElementById('chart');
 const summaryEl = document.getElementById('summary');
 const statusEl = document.getElementById('status');
 
-function todayKey() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+const H = JobXHistory;
+const storage = chrome.storage.local;
+const grid = document.getElementById('heatmap');
+const jobScope = document.getElementById('job-scope');
+const yearScope = document.getElementById('year-scope');
+const toggle = document.getElementById('capture-toggle');
+const clearButton = document.getElementById('clear-history');
+const exportButton = document.getElementById('export-history');
+let saved = { days: new Map(), jobs: new Map() };
+let filtered;
+let historyOffset = 0;
+let selectedDay = '';
+let activeDay;
+let historyRevision = 0;
+
+async function write(message) {
+  const result = await chrome.runtime.sendMessage(message);
+  if (!result?.ok) throw new Error(result?.error || 'Local storage unavailable');
+  return result.value;
+}
+
+function historyStatus(message, error = false) {
+  const status = document.getElementById('history-status');
+  status.textContent = message;
+  status.classList.toggle('error', error);
+}
+
+function showView(view) {
+  for (const name of ['period', 'history']) {
+    document.getElementById(`${name}-view`).hidden = name !== view;
+    const tab = document.getElementById(`${name}-tab`);
+    tab.classList.toggle('selected', name === view);
+    if (name === view) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  }
+  if (view === 'history') activeDay?.scrollIntoView({ block: 'nearest' });
+}
+
+function jobLabel(key) {
+  const { title, host, hire } = saved.jobs.get(key);
+  const campus = host.replace(/\.studentemployment\.ngwebsolutions\.com$/, '');
+  return [title, hire, campus].filter(Boolean).join(' · ');
+}
+
+function hoursLabel(minutes) {
+  return minutes ? formatHours(minutes / 60) : 'No saved hours';
+}
+
+function selectDay(button) {
+  if (activeDay) {
+    activeDay.classList.remove('active');
+    activeDay.setAttribute('aria-pressed', 'false');
+  }
+  activeDay = button;
+  selectedDay = button.dataset.day;
+  button.classList.add('active');
+  button.setAttribute('aria-pressed', 'true');
+  const day = filtered.days.get(selectedDay);
+  const breakdown = day ? [...day.jobs].map(([key, minutes]) => `${jobLabel(key)}: ${hoursLabel(minutes)}`).join(' · ') : 'No saved hours';
+  document.getElementById('day-detail').textContent = `${selectedDay} · ${breakdown}`;
+  const week = H.weekStart(selectedDay);
+  const month = selectedDay.slice(0, 7);
+  document.getElementById('period-totals').textContent =
+    `Week of ${week}: ${hoursLabel(filtered.weeks.get(week))} · ${month}: ${hoursLabel(filtered.months.get(month))}`;
+}
+
+function renderHistoryGrid() {
+  const { days, year, firstDay, lastDay } = filtered;
+  const focused = grid.contains(document.activeElement) && document.activeElement.dataset.day;
+  grid.replaceChildren();
+  activeDay = null;
+  const end = new Date(`${lastDay || (year ? year + '-12-31' : H.calendarKey(new Date()))}T12:00:00`);
+  end.setDate(end.getDate() - historyOffset * 84);
+  const start = new Date(end);
+  start.setDate(start.getDate() - 83);
+  const first = H.calendarKey(start);
+  document.getElementById('newer-days').disabled = historyOffset === 0;
+  document.getElementById('older-days').disabled = !firstDay || first <= firstDay;
+  let visibleMinutes = 0;
+  let choice, restore;
+  const date = new Date(start);
+  for (let i = 0; i < 84; i++, date.setDate(date.getDate() + 1)) {
+    const key = H.calendarKey(date);
+    if (year && !key.startsWith(year)) continue;
+    const minutes = days.get(key)?.minutes || 0;
+    visibleMinutes += minutes;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.day = key;
+    button.className = `day-cell level-${!minutes ? 0 : minutes < 120 ? 1 : minutes < 240 ? 2 : minutes < 480 ? 3 : 4}`;
+    const dateLabel = date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+    button.setAttribute('aria-label', `${dateLabel}: ${hoursLabel(minutes)}`);
+    button.setAttribute('aria-pressed', 'false');
+    const label = document.createElement('span');
+    label.className = 'date';
+    label.textContent = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const amount = document.createElement('span');
+    amount.className = 'value';
+    amount.textContent = minutes ? hoursLabel(minutes) : '—';
+    button.append(label, amount);
+    button.addEventListener('click', () => selectDay(button));
+    grid.append(button);
+    if (key === focused) restore = button;
+    if (key === selectedDay || (choice?.dataset.day !== selectedDay && minutes)) choice = button;
+  }
+  const from = grid.firstElementChild.dataset.day;
+  document.getElementById('history-range').textContent = `${from} – ${H.calendarKey(end)} · ${hoursLabel(visibleMinutes)}`;
+  selectDay(choice || grid.lastElementChild);
+  if (restore) restore.focus();
+  else activeDay.scrollIntoView({ block: 'nearest' });
+}
+
+function applyFilters() {
+  filtered = H.filterHistory(saved, jobScope.value, yearScope.value);
+  const { allTime, total, first, last, days, busiest, weeks, year } = filtered;
+  document.getElementById('saved-total').textContent = hoursLabel(allTime);
+  document.getElementById('saved-bounds').textContent = first ? `${first} – ${last}` : 'No saved shifts';
+  document.getElementById('work-days').textContent = days.size || '—';
+  document.getElementById('history-summary').textContent = [
+    year && `${year}: ${hoursLabel(total)}`,
+    busiest && `Busiest week of ${busiest}: ${hoursLabel(weeks.get(busiest))}`,
+  ].filter(Boolean).join(' · ');
+  exportButton.disabled = !days.size;
+  historyOffset = 0;
+  selectedDay = '';
+  renderHistoryGrid();
+}
+
+async function renderHistory() {
+  const revision = ++historyRevision;
+  const all = await storage.get(null);
+  if (revision !== historyRevision) return;
+  const config = all[H.SETTINGS] || {};
+  toggle.checked = config.enabled === true;
+  saved = H.summarize(all, config.epoch || '');
+  const previous = jobScope.value;
+  jobScope.replaceChildren(new Option('All saved jobs', ''));
+  for (const key of [...saved.jobs.keys()].sort((a, b) => jobLabel(a).localeCompare(jobLabel(b)))) {
+    jobScope.add(new Option(jobLabel(key), key));
+  }
+  jobScope.value = saved.jobs.has(previous) ? previous : '';
+  const year = yearScope.value;
+  const years = new Set([...saved.days.keys()].map(key => key.slice(0, 4)));
+  yearScope.replaceChildren(new Option('All years', ''));
+  for (const value of [...years].sort().reverse()) yearScope.add(new Option(value, value));
+  yearScope.value = years.has(year) ? year : '';
+  clearButton.disabled = !saved.days.size;
+  document.getElementById('coverage').textContent =
+    `— No saved hours · Local only · Latest ${H.MAX_OBSERVATIONS} sheets, up to ${H.MAX_SHIFTS} shifts each`;
+  applyFilters();
+  return config;
+}
+
+async function captureHistory(observation, config) {
+  if (!config?.enabled || !observation) return;
+  try {
+    const captured = await write({ type: 'CAPTURE_HISTORY', generation: config.generation, observation });
+    if (captured) await renderHistory();
+    else if (observation.shifts.length || !observation.complete) {
+      historyStatus(`History not saved. Requires a complete identified sheet with 1–${H.MAX_SHIFTS} shifts and active capture.`);
+    }
+  } catch (error) {
+    historyStatus(`History could not be saved: ${error.message}`, true);
+  }
+}
+
+async function configureHistory(action) {
+  toggle.disabled = clearButton.disabled = true;
+  try {
+    await write({ type: 'CONFIGURE_HISTORY', action });
+    historyStatus(action === 'clear' ? 'Saved history cleared.' : action === 'enable' ?
+      'Capture on. Open the popup on each timesheet to save it.' : 'Capture paused. Saved hours retained.');
+  } catch (error) {
+    historyStatus(`History setting could not be saved: ${error.message}`, true);
+  } finally {
+    try { await renderHistory(); }
+    catch (error) { historyStatus(`Could not load history: ${error.message}`, true); }
+    toggle.disabled = false;
+  }
+}
+
+function exportHistory() {
+  const file = new Blob([H.toCSV(filtered)], { type: 'text/csv;charset=utf-8' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = `jobx-saved-${filtered.year || 'all-years'}.csv`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function initHistory() {
+  document.getElementById('period-tab').addEventListener('click', () => showView('period'));
+  document.getElementById('history-tab').addEventListener('click', () => showView('history'));
+  document.getElementById('older-days').addEventListener('click', () => { historyOffset++; selectedDay = ''; renderHistoryGrid(); });
+  document.getElementById('newer-days').addEventListener('click', () => { historyOffset--; selectedDay = ''; renderHistoryGrid(); });
+  jobScope.addEventListener('change', applyFilters);
+  yearScope.addEventListener('change', applyFilters);
+  toggle.addEventListener('change', () => configureHistory(toggle.checked ? 'enable' : 'disable'));
+  clearButton.addEventListener('click', () => {
+    if (confirm('Clear all saved history across jobs and years? Pay-period data and wages are unaffected.')) configureHistory('clear');
+  });
+  exportButton.addEventListener('click', exportHistory);
 }
 
 function formatHours(h) {
   if (h <= 0) return '0h';
-  const whole = Math.floor(h);
-  const mins = Math.round((h - whole) * 60);
+  const minutes = Math.round(h * 60);
+  const whole = Math.floor(minutes / 60);
+  const mins = minutes % 60;
   if (mins === 0) return `${whole}h`;
   if (whole === 0) return `${mins}m`;
   return `${whole}h ${mins}m`;
@@ -38,7 +235,7 @@ function render(data) {
   const maxHours = Math.max(8, ...days.map((d) => d.hours));
   const total = days.reduce((s, d) => s + d.hours, 0);
   const workedDays = days.filter((d) => d.hours > 0).length;
-  const today = todayKey();
+  const today = H.calendarKey(new Date());
 
   summaryEl.textContent = `${formatHours(total)} total · ${workedDays} day${workedDays === 1 ? '' : 's'} worked · avg ${formatHours(total / Math.max(workedDays, 1))}/day` +
     (hasEstimatedEarnings ? ` · est ${formatCurrency(estEarnings)}` : '');
@@ -101,7 +298,7 @@ function setStatus(msg, isError) {
 function esc(str) {
   const el = document.createElement('span');
   el.textContent = str || '';
-  return el.innerHTML;
+  return el.innerHTML.replace(/"/g, '&quot;');
 }
 
 const JOB_COLORS = [
@@ -110,70 +307,30 @@ const JOB_COLORS = [
 ];
 
 function mergeTimesheets(currentResp, timesheets, wagesByJob, currentTsId) {
-  const days = currentResp.window.days.map(d => ({ ...d, segments: [] }));
-  const currentWage = wagesByJob[normalizeJobTitle(currentResp.jobTitle || '')]?.hourlyWage;
+  const days = currentResp.window.days.map(d => ({ ...d, hours: currentTsId ? 0 : d.hours, segments: [] }));
+  const jobSummaries = [];
+  const jobOrder = Object.keys(timesheets).filter(id => id !== currentTsId);
+  if (currentTsId) jobOrder.unshift(currentTsId);
 
-  // Collect all contributing jobs in stable order: current first, then others
-  const jobOrder = [];
-  if (currentTsId) jobOrder.push(currentTsId);
-  for (const tsId of Object.keys(timesheets)) {
-    if (tsId !== currentTsId) jobOrder.push(tsId);
-  }
-
-  const jobMap = {};
-  let colorIdx = 0;
-
-  // Current timesheet
-  if (currentTsId) {
-    const color = JOB_COLORS[colorIdx++ % JOB_COLORS.length];
-    const currentByDay = currentResp.byDay || {};
-    let totalH = 0;
-    for (const day of days) {
-      const h = currentByDay[day.key] || 0;
-      if (h > 0) day.segments.push({ tsId: currentTsId, hours: h, color, hourlyWage: currentWage });
-      totalH += h;
-    }
-    jobMap[currentTsId] = {
-      tsId: currentTsId,
-      jobTitle: currentResp.jobTitle || 'Unknown Job',
-      totalHours: totalH,
-      isCurrent: true,
-      color,
-      hourlyWage: currentWage,
-    };
-  }
-
-  // Other timesheets
+  // Sum unrounded hours within the visible fortnight, current sheet first.
   for (const tsId of jobOrder) {
-    if (tsId === currentTsId) continue;
-    const ts = timesheets[tsId];
-    if (!ts || !ts.byDay) continue;
-
-    const color = JOB_COLORS[colorIdx++ % JOB_COLORS.length];
-    const hourlyWage = wagesByJob[normalizeJobTitle(ts.jobTitle || '')]?.hourlyWage;
-    let jobTotal = 0;
+    const isCurrent = tsId === currentTsId;
+    const sheet = isCurrent ? currentResp : timesheets[tsId];
+    if (!sheet?.byDay) continue;
+    const jobTitle = sheet.jobTitle || 'Unknown Job';
+    const key = normalizeJobTitle(jobTitle);
+    const hourlyWage = Object.hasOwn(wagesByJob, key) ? wagesByJob[key].hourlyWage : undefined;
+    const color = JOB_COLORS[jobSummaries.length % JOB_COLORS.length];
+    let totalHours = 0;
     for (const day of days) {
-      const h = ts.byDay[day.key] || 0;
-      if (h > 0) {
-        day.segments.push({ tsId, hours: h, color, hourlyWage });
-        day.hours = Math.round((day.hours + h) * 100) / 100;
-        jobTotal += h;
-      }
+      const hours = sheet.byDay[day.key];
+      if (!(hours > 0)) continue;
+      day.segments.push({ tsId, hours, color, hourlyWage });
+      day.hours += hours;
+      totalHours += hours;
     }
-
-    if (jobTotal > 0) {
-      jobMap[tsId] = {
-        tsId,
-        jobTitle: ts.jobTitle || 'Unknown Job',
-        totalHours: jobTotal,
-        isCurrent: false,
-        color,
-        hourlyWage,
-      };
-    }
+    if (isCurrent || totalHours) jobSummaries.push({ tsId, jobTitle, totalHours, isCurrent, color, hourlyWage });
   }
-
-  const jobSummaries = jobOrder.filter(id => jobMap[id]).map(id => jobMap[id]);
   const estEarnings = jobSummaries.reduce((sum, j) => {
     if (!Number.isFinite(j.hourlyWage)) return sum;
     return sum + (j.totalHours * j.hourlyWage);
@@ -195,13 +352,14 @@ function renderLegend(jobSummaries) {
     legendEl.style.display = 'none';
     return;
   }
-  legendEl.style.display = 'block';
+  legendEl.style.display = '';
   legendEl.innerHTML = jobSummaries.map(j =>
     `<span class="legend-item${j.isCurrent ? ' current' : ''}"><span class="legend-dot" style="background:${j.color}"></span>${esc(j.jobTitle)} <span class="legend-hours">${formatHours(j.totalHours)}</span>${Number.isFinite(j.hourlyWage) ? ` <span class="legend-hours">@ ${formatCurrency(j.hourlyWage)}/h</span>` : ''}</span>`
   ).join('');
 }
 
-async function renderManagement(timesheets, currentTsId) {
+async function renderManagement(timesheets, currentResp) {
+  const currentTsId = currentResp?.tsId;
   const mgmtEl = document.getElementById('management');
   const listEl = document.getElementById('timesheet-list');
   if (!mgmtEl || !listEl) return;
@@ -234,16 +392,41 @@ async function renderManagement(timesheets, currentTsId) {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       const tsId = btn.dataset.tsid;
-      const stored = await chrome.storage.local.get('timesheets');
-      const all = stored.timesheets || {};
-      delete all[tsId];
-      await chrome.storage.local.set({ timesheets: all });
-      main();
+      btn.disabled = true;
+      try {
+        await write({ type: 'REMOVE_TIMESHEET', tsId });
+        if (currentResp) await showPeriod(currentResp);
+        else await renderManagement();
+      } catch (error) {
+        btn.disabled = false;
+        setStatus(`Could not remove timesheet: ${error.message}`, true);
+      }
     });
   });
 }
 
+async function showPeriod(resp) {
+  const { timesheets = {}, wagesByJob = {} } = await storage.get(['timesheets', 'wagesByJob']);
+  const { mergedWindow, jobSummaries, estEarnings, hasEstimatedEarnings } = mergeTimesheets(resp, timesheets, wagesByJob, resp.tsId);
+  render({ window: mergedWindow, estEarnings, hasEstimatedEarnings });
+  renderLegend(jobSummaries);
+  document.getElementById('job-title').textContent = resp.jobTitle && resp.jobTitle !== 'Unknown Job' ? resp.jobTitle : '';
+  await renderManagement(timesheets, resp);
+  if (resp.cacheError) {
+    setStatus(`Pay period could not be saved: ${resp.cacheError}`, true);
+  } else if (resp.entries.length) {
+    const count = resp.entries.length;
+    setStatus(`Parsed ${count} entr${count === 1 ? 'y' : 'ies'}` +
+      (jobSummaries.length > 1 ? ` · ${jobSummaries.length} jobs combined` : '') +
+      (hasEstimatedEarnings ? '' : ' · sync wages from dashboard to see earnings') + '.');
+  }
+}
+
 async function main() {
+  let config;
+  try { config = await renderHistory(); }
+  catch (error) { historyStatus(`Could not load history: ${error.message}`, true); }
+  toggle.disabled = false;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const url = tab && tab.url ? tab.url.toLowerCase() : '';
 
@@ -289,36 +472,11 @@ async function main() {
       return;
     }
 
-    // Read all stored timesheets and merge
-    const stored = await chrome.storage.local.get('timesheets');
-    const timesheets = stored.timesheets || {};
-    const wagesResult = await chrome.storage.local.get('wagesByJob');
-    const wagesByJob = wagesResult.wagesByJob || {};
-    const currentTsId = resp.tsId;
-    const { mergedWindow, jobSummaries, estEarnings, hasEstimatedEarnings } = mergeTimesheets(resp, timesheets, wagesByJob, currentTsId);
-
-    render({ window: mergedWindow, estEarnings, hasEstimatedEarnings });
-    renderLegend(jobSummaries);
-
-    const jobTitleEl = document.getElementById('job-title');
-    if (jobTitleEl && resp.jobTitle && resp.jobTitle !== 'Unknown Job') {
-      jobTitleEl.textContent = resp.jobTitle;
-      jobTitleEl.style.display = 'block';
-    }
-
-    await renderManagement(timesheets, currentTsId);
-
-    const entryCount = resp.entries.length;
-    const jobCount = jobSummaries.length;
-    setStatus(
-      `Parsed ${entryCount} entr${entryCount === 1 ? 'y' : 'ies'}` +
-      (jobCount > 1 ? ` \u00b7 ${jobCount} jobs combined` : '') +
-      (hasEstimatedEarnings ? '' : ' · sync wages from dashboard to see earnings.') +
-      '.'
-    );
+    await Promise.all([showPeriod(resp), captureHistory(resp.observation, config)]);
   } catch (err) {
     setStatus(`Could not read page: ${err.message}. Try reloading the timesheet page.`, true);
   }
 }
 
-main();
+initHistory();
+main().catch(err => setStatus(`Could not load local data: ${err.message}`, true));

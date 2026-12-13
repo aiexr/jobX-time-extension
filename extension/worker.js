@@ -1,0 +1,74 @@
+importScripts('history.js');
+
+const storage = chrome.storage.local;
+
+function isPastWeek(sheet, start) {
+  const keys = Object.keys(sheet?.byDay || {});
+  return keys.length > 0 && keys.every(key => key < start);
+}
+
+// Define an own property even for a title or timesheet ID named "__proto__".
+function put(dictionary, key, value) {
+  Object.defineProperty(dictionary, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
+async function updateTimesheets(message) {
+  const { tsId, jobTitle, payPeriod, entries, byDay, submitted } = message;
+  const { timesheets = {} } = await storage.get('timesheets');
+  const existing = Object.hasOwn(timesheets, tsId) ? timesheets[tsId] : null;
+  if (message.type === 'REMOVE_TIMESHEET') {
+    if (!existing) return;
+    delete timesheets[tsId];
+    await storage.set({ timesheets });
+    return;
+  }
+
+  const now = new Date();
+  const lastUpdated = now.toISOString();
+  now.setDate(now.getDate() - now.getDay());
+  const start = JobXHistory.calendarKey(now);
+  if (!entries.length) {
+    if (!submitted || !isPastWeek(existing, start)) return existing;
+    delete timesheets[tsId];
+    await storage.set({ timesheets });
+    return null;
+  }
+  for (const id of Object.keys(timesheets)) {
+    if (id !== tsId && isPastWeek(timesheets[id], start)) delete timesheets[id];
+  }
+  put(timesheets, tsId, { tsId, jobTitle, payPeriod, lastUpdated, entries, byDay });
+  await storage.set({ timesheets });
+}
+
+async function saveWages(wages) {
+  const { wagesByJob = {} } = await storage.get('wagesByJob');
+  const lastUpdated = new Date().toISOString();
+  for (const { jobTitle, hourlyWage } of wages) {
+    const key = jobTitle.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (key) put(wagesByJob, key, { jobTitle, hourlyWage, lastUpdated });
+  }
+  await storage.set({ wagesByJob });
+}
+
+chrome.runtime.onMessage.addListener((message, _sender, respond) => {
+  let operation;
+  switch (message.type) {
+    case 'SAVE_TIMESHEET':
+    case 'REMOVE_TIMESHEET':
+      operation = JobXHistory.enqueueWrite(() => updateTimesheets(message));
+      break;
+    case 'SAVE_WAGES':
+      operation = JobXHistory.enqueueWrite(() => saveWages(message.wages));
+      break;
+    case 'CAPTURE_HISTORY':
+      operation = JobXHistory.capture(storage, message.observation, message.generation);
+      break;
+    case 'CONFIGURE_HISTORY':
+      operation = JobXHistory.configure(storage, message.action);
+      break;
+    default:
+      return;
+  }
+  operation.then(value => respond({ ok: true, value }), error => respond({ ok: false, error: error.message }));
+  return true;
+});
