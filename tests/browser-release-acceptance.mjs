@@ -20,6 +20,7 @@ if (!modulePath || !isAbsolute(modulePath) || !executablePath || !isAbsolute(exe
 }
 const pw = await import(pathToFileURL(modulePath).href);
 const { chromium } = pw.default ?? pw;
+const uiLoad = process.env.JOBX_FIXTURE_UI_LOAD === '1';
 const html = await readFile(new URL('./fixtures/browser-timesheet.html', import.meta.url), 'utf8');
 const work = await mkdtemp(join(tmpdir(), 'jobx-browser-fixture-'));
 let browser;
@@ -29,7 +30,7 @@ try {
   const extension = join(work, 'extension');
   browser = await chromium.launchPersistentContext(join(work, 'profile'), {
     executablePath,
-    headless: process.env.JOBX_FIXTURE_HEADFUL !== '1',
+    headless: !uiLoad && process.env.JOBX_FIXTURE_HEADFUL !== '1',
     timeout: 12000,
     ignoreDefaultArgs: ['--disable-extensions'],
     args: [
@@ -66,13 +67,22 @@ try {
     worker = await browser.waitForEvent('serviceworker', { predicate: isWorker, timeout: 1800 }).catch(() => null);
   }
   if (!worker) {
-    // Branded Chromium can ignore startup extension switches. The safe CDP
-    // Extensions domain explicitly loads only our temporary archive.
-    const session = await browser.newCDPSession(page);
-    const { id } = await session.send('Extensions.loadUnpacked', { path: extension });
-    assert.match(id, /^[a-z]{32}$/);
+    // Extension install is a browser-domain command. A target session from
+    // newCDPSession(page) returns "Method not available" on branded Chrome.
+    if (uiLoad) {
+      const extensionsPage = await browser.newPage();
+      await extensionsPage.goto('chrome://extensions/');
+      process.stdout.write(`In the temporary browser only, turn on Developer mode and Load unpacked: ${extension}\n`);
+      process.stdout.write('Then select the synthetic timesheet tab and reload it if the worker does not start.\n');
+      worker = browser.serviceWorkers().find(isWorker)
+        ?? await browser.waitForEvent('serviceworker', { predicate: isWorker, timeout: 180000 });
+    } else {
+      const session = await browser.browser().newBrowserCDPSession();
+      const { id } = await session.send('Extensions.loadUnpacked', { path: extension });
+      assert.match(id, /^[a-z]{32}$/);
+    }
     await page.reload();
-    worker = browser.serviceWorkers().find(isWorker)
+    worker = worker ?? browser.serviceWorkers().find(isWorker)
       ?? await browser.waitForEvent('serviceworker', { predicate: isWorker });
   }
   assert.equal(await worker.evaluate(() => chrome.runtime.onMessage.hasListeners()), true);
