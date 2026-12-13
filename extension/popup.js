@@ -12,6 +12,7 @@ const yearScope = document.getElementById('year-scope');
 const toggle = document.getElementById('capture-toggle');
 const clearButton = document.getElementById('clear-history');
 const exportButton = document.getElementById('export-history');
+const exportWeeksButton = document.getElementById('export-history-weeks');
 const goalInput = document.getElementById('weekly-goal');
 const goalButton = document.getElementById('save-goal');
 let goalMinutes;
@@ -209,7 +210,7 @@ function applyFilters() {
     year && `${year}: ${hoursLabel(total)}`,
     busiest && `Busiest week of ${busiest}: ${hoursLabel(weeks.get(busiest))}`,
   ].filter(Boolean).join(' · ');
-  exportButton.disabled = !days.size;
+  exportButton.disabled = exportWeeksButton.disabled = !days.size;
   historyOffset = 0;
   selectedDay = '';
   renderHistoryGrid();
@@ -285,6 +286,12 @@ function downloadFile(file, name) {
 function exportHistory() {
   const file = new Blob([H.toCSV(filtered)], { type: 'text/csv;charset=utf-8' });
   downloadFile(file, `jobx-saved-${filtered.year || 'all-years'}.csv`);
+}
+
+function exportHistoryWeeks() {
+  if (!filtered?.days.size) return;
+  const file = new Blob([H.toWeeklyCSV(filtered)], { type: 'text/csv;charset=utf-8' });
+  downloadFile(file, `jobx-saved-weeks-${filtered.year || 'all-years'}.csv`);
 }
 
 async function backupHistory() {
@@ -376,6 +383,7 @@ function initHistory() {
   });
   document.getElementById('goal-form').addEventListener('submit', saveWeeklyGoal);
   exportButton.addEventListener('click', exportHistory);
+  exportWeeksButton.addEventListener('click', exportHistoryWeeks);
   backupButton.addEventListener('click', backupHistory);
   restoreFile.addEventListener('click', () => resetRestore());
   restoreFile.addEventListener('change', previewFile);

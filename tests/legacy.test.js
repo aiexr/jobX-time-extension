@@ -494,3 +494,32 @@ test('a history storage failure remains visible alongside successful pay-period 
   assert.match(get('status').textContent, /Parsed 1 entry/);
   assert.match(get('summary').textContent, /1h total/);
 });
+
+test('history options download the weekly summary for the active filters, without changing storage', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  await popup(ext, await sheet(ext, 'a', 'Lab', [row('Sunday, December 29, 2024', '30 mins')]));
+  const { get, downloads } = await popup(ext, await sheet(ext, 'b', 'Desk', [
+    row('Saturday, January 4, 2025', '1 hr'), row('Sunday, January 5, 2025', '2 hrs'),
+  ]));
+  const before = structuredClone(ext.data);
+  const jobs = get('job-scope');
+  const year = get('year-scope');
+  const button = get('export-history-weeks');
+  jobs.value = jobs.children.find(option => option.textContent.startsWith('Desk')).value;
+  year.value = '2025';
+  jobs.events.change();
+  assert.equal(button.disabled, false);
+  button.events.click();
+  assert.equal(downloads[0].name, 'jobx-saved-weeks-2025.csv');
+  assert.equal(await downloads[0].file.text(), [
+    'Week starting Sunday,Observed days,Minutes',
+    '"2024-12-29","1","60"', '"2025-01-05","1","120"', '',
+  ].join('\r\n'));
+  year.value = '2024';
+  year.events.change();
+  assert.equal(button.disabled, true);
+  button.events.click();
+  assert.equal(downloads.length, 1);
+  assert.deepEqual(ext.data, before);
+});

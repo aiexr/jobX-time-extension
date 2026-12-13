@@ -382,3 +382,26 @@ test('CSV is ordered and filtered by job and year, quotes cells and neutralizes 
     assert.ok(H.toCSV(await saved(s)).includes(`\"'${prefix.trim()}formula\"`));
   }
 });
+
+test('weekly CSV groups observed days once, sorts Sunday starts and clips the selected year and job', async () => {
+  const s = storage();
+  await H.configure(s, 'enable');
+  await H.capture(s, observation('lab', [
+    shift('lab-jan5', '2025-01-05', 40), shift('lab-jan4', '2025-01-04', 75),
+    shift('lab-dec29', '2024-12-29', 25),
+  ], '=Lab'));
+  await H.capture(s, observation('desk', [shift('desk-jan4', '2025-01-04', 30)], '@Desk'));
+  const all = await saved(s);
+  const header = 'Week starting Sunday,Observed days,Minutes';
+  assert.equal(H.toWeeklyCSV(H.filterHistory(all)), [
+    header, '"2024-12-29","2","130"', '"2025-01-05","1","40"', '',
+  ].join('\r\n'));
+  assert.equal(H.toWeeklyCSV(H.filterHistory(all, '', '2025')), [
+    header, '"2024-12-29","1","105"', '"2025-01-05","1","40"', '',
+  ].join('\r\n'));
+  const desk = [...all.jobs].find(([, value]) => value.title === '@Desk')[0];
+  assert.equal(H.toWeeklyCSV(H.filterHistory(all, desk, '2025')), [
+    header, '"2024-12-29","1","30"', '',
+  ].join('\r\n'));
+  assert.equal(H.toWeeklyCSV(H.filterHistory(all, desk, '2024')), header + '\r\n');
+});

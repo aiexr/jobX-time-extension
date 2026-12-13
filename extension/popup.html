@@ -60,7 +60,7 @@
         </div>
         <small id="coverage"></small>
         <details id="history-options" class="management">
-          <summary>History options · Weekly goal, backup and restore</summary>
+          <summary>History options</summary>
           <form id="goal-form">
             <label for="weekly-goal">Weekly goal in hours (optional, all jobs)</label>
             <input id="weekly-goal" type="number" min="0.05" max="168" step="0.05" aria-describedby="goal-help" disabled />
@@ -68,6 +68,8 @@
             <div id="goal-status" role="status"></div>
             <p id="goal-help">0.05–168 hours in steps of 0.05. Leave blank and save to turn off.</p>
           </form>
+          <button type="button" id="export-history-weeks" aria-describedby="export-weeks-hint" disabled>Export weekly totals (CSV)</button>
+          <p id="export-weeks-hint">Uses the selected job and year. Dates and totals only.</p>
           <p>Backups contain sensitive timesheet and hire IDs, job titles and shift times for all saved jobs and years. No wages or pay-period cache. Keep the file private. Nothing is uploaded.</p>
           <button type="button" id="backup-history" disabled>Back up history (JSON)</button>
           <label for="restore-file">Restore a local JobX backup (up to 4 MiB)</label>

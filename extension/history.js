@@ -182,6 +182,19 @@
     return rows.join('\r\n') + '\r\n';
   }
 
+  function toWeeklyCSV({ days, weeks }) {
+    const rows = ['Week starting Sunday,Observed days,Minutes'];
+    const daysPerWeek = new Map();
+    for (const key of days.keys()) {
+      const week = weekStart(key);
+      daysPerWeek.set(week, (daysPerWeek.get(week) || 0) + 1);
+    }
+    for (const week of [...weeks.keys()].sort()) {
+      rows.push([week, daysPerWeek.get(week), weeks.get(week)].map(csvCell).join(','));
+    }
+    return rows.join('\r\n') + '\r\n';
+  }
+
   // The parser includes the day in the ID; older clocks may omit it.
   function clockKey(shift) {
     const id = shiftKey(shift.id);
@@ -367,7 +380,7 @@
   root.JobXHistory = {
     PREFIX, SETTINGS, WEEKLY_GOAL, MAX_OBSERVATIONS, MAX_SHIFTS, MAX_BACKUP_BYTES,
     validGoalMinutes, saveWeeklyGoal,
-    localDay, calendarKey, weekStart, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV,
+    localDay, calendarKey, weekStart, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV, toWeeklyCSV,
     backupJSON, previewRestore, restore, capture, configure, enqueueWrite,
   };
   if (typeof module !== 'undefined') module.exports = root.JobXHistory;
