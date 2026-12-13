@@ -68,6 +68,17 @@ try {
     return targetInfos.filter(target => /^chrome-extension:\/\/[a-z]{32}\/worker\.js$/.test(target.url));
   };
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // Playwright's installed waitForFunction checks the immediate return value;
+  // an async predicate returns a truthy Promise even when resolved false.
+  const poll = async (sample, matches, description) => {
+    const deadline = Date.now() + 7000;
+    while (Date.now() < deadline) {
+      const value = await sample();
+      if (matches(value)) return value;
+      await pause(100);
+    }
+    throw new Error(`Timed out waiting for ${description}.`);
+  };
   const manifestName = 'JobX Timesheet Hours';
   const isFixture = item => item.name === manifestName && item.path === extension && item.enabled === true;
   let extensionId;
@@ -147,36 +158,46 @@ try {
 
   await popup.bringToFront();
   await capture.check();
-  await popup.waitForFunction(async () => (await chrome.storage.local.get('historySettings')).historySettings?.enabled === true);
+  await poll(storage, records => records.historySettings?.enabled === true, 'manual capture to enable');
   await page.bringToFront();
   await page.reload();
   // Confirm the exact real MV3 content script is reachable without saving:
   // the fixture has no wage table, so this request is read-only.
-  const probe = await popup.waitForFunction(async url => {
+  const content = await poll(() => popup.evaluate(async url => {
     const tabs = await chrome.tabs.query({});
     const tab = tabs.find(t => t.url === url);
-    if (!tab) return false;
+    if (!tab) return null;
     try { return await chrome.tabs.sendMessage(tab.id, { type: 'GET_WAGE_DATA' }); }
-    catch { return false; } // document_idle script may not yet be listening
-  }, sheet, { polling: 100 });
-  const content = await probe.jsonValue();
+    catch { return null; } // document_idle script may not yet be listening
+  }, sheet), Boolean, 'the synthetic content script to respond');
   assert.deepEqual(content, { ok: true, wages: [], count: 0 });
   assert.deepEqual(snapshots(await storage()), []);
   assert.equal(await automatic.isChecked(), false);
 
   await popup.bringToFront();
   await automatic.check();
-  await popup.waitForFunction(async () => (await chrome.storage.local.get('historySettings')).historySettings?.automatic === true);
+  await poll(storage, records => records.historySettings?.automatic === true, 'automatic capture to enable');
   await page.bringToFront();
   await page.reload();
-  await popup.waitForFunction(async k => (await chrome.storage.local.get(k))[k]?.shifts?.length === 1, key);
-  assert.equal((await storage())[key].shifts[0].minutes, 60);
-  assert.deepEqual(snapshots(await storage()), [key]);
+  let observed;
+  try {
+    observed = await poll(storage, records => records[key]?.shifts?.length === 1, 'automatic capture of one fixture shift');
+  } catch (error) {
+    // Inspect synthetic fixture shape after a failure, not an actual JobX record.
+    const diagnostics = await page.evaluate(() => ({
+      visibility: document.visibilityState,
+      tableRows: document.querySelectorAll('tr').length,
+      rowHasTimeAndDuration: /9:00 AM\s+10:00 AM\s+1 hr/.test(document.querySelector('tr')?.innerText ?? ''),
+    }));
+    const all = await storage();
+    throw new Error(`${error.message} Fixture state: ${JSON.stringify(diagnostics)}, automatic=${all.historySettings?.automatic}, observations=${snapshots(all).length}.`);
+  }
+  assert.equal(observed[key].shifts[0].minutes, 60);
+  assert.deepEqual(snapshots(observed), [key]);
 
   await popup.bringToFront();
   await capture.uncheck();
-  await popup.waitForFunction(async () => (await chrome.storage.local.get('historySettings')).historySettings?.enabled === false);
-  const before = await storage();
+  const before = await poll(storage, records => records.historySettings?.enabled === false, 'capture to pause');
   const backup = (tsId, minutes, day) => ({
     host: origin, tsId, hireId: '', jobTitle: 'Synthetic Desk',
     shifts: [{ id: `${day}|9:00am|10:00am|1`, dateKey: day, minutes }],
