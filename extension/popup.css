@@ -31,3 +31,8 @@ h1{font-size:15px;letter-spacing:-.03em;margin:0}
 #period-totals,#coverage{display:block;color:var(--muted);font-size:11px}#coverage{margin-top:5px}
 @media(max-width:420px){.chart,#history-view{padding-inline:10px}.heatmap{gap:3px}.day-cell .value{font-size:10px}.masthead{padding-inline:8px}.tabs button{padding-inline:7px}.history-summary dd{font-size:12px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:0s!important;transition-duration:0s!important}}
+
+.support { display: flex; justify-content: end; margin-top: 8px; }
+.support a { display: inline-flex; border-radius: 6px; }
+.support a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.support img { display: block; }
