@@ -15,6 +15,13 @@ assert.match(pin, /^[0-9a-f]{40}$/, 'JOBX_FIXTURE_COMMIT must be a full lowercas
 assert.equal(execFileSync('git', ['cat-file', '-t', pin], { cwd: root, encoding: 'utf8' }).trim(), 'commit');
 const origin = 'jobx-fixture.studentemployment.ngwebsolutions.com';
 const sheet = `https://${origin}/tsx_stuManageTimesheet.aspx?tsID=fixture-local`;
+const dashboard = 'https://' + origin + '/jobx_userDashboard.aspx?fixture=';
+const rates = new Map([
+  [dashboard + 'known', [['Synthetic Desk', '$16.50']]],
+  [dashboard + 'blank', [['Synthetic Desk', '']]],
+  [dashboard + 'zero', [['Synthetic Desk', '$0.00']]],
+  [dashboard + 'conflict', [['SYNTHETIC DESK', '$20.00'], ['Synthetic  Desk', '$28.00']]],
+]);
 const key = `history:observation:${origin}|fixture-local`;
 const newKey = `history:observation:${origin}|fixture-new`;
 const modulePath = process.env.PLAYWRIGHT_CORE_PATH;
@@ -56,6 +63,11 @@ try {
     if (req.url() === sheet && req.method() === 'GET') {
       fixtureHits++;
       await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+    } else if (rates.has(req.url()) && req.method() === 'GET') {
+      const rows = rates.get(req.url()).map(([title, wage]) =>
+        '<tr><th scope="row">' + title + '</th><td data-title="Wage">' + wage + '</td></tr>').join('');
+      const body = '<!doctype html><title>Synthetic wages</title><table id="currHireTable"><tbody>' + rows + '</tbody></table>';
+      await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body });
     } else {
       if (req.isNavigationRequest()) unexpected.push(req.url());
       await route.abort('blockedbyclient');
@@ -146,7 +158,7 @@ try {
     try { return await chrome.tabs.sendMessage(tab.id, { type: 'GET_WAGE_DATA' }); }
     catch { return null; } // document_idle script may not yet be listening
   }, sheet), Boolean, 'the synthetic content script to respond');
-  assert.deepEqual(content, { ok: true, wages: [], count: 0 });
+  assert.deepEqual(content, { ok: true, wages: [], count: 0, unavailable: 0 });
   assert.deepEqual(snapshots(await storage()), []);
   assert.equal(await automatic.isChecked(), false);
 
@@ -228,8 +240,37 @@ try {
   assert.match(weeks[1], /est \$36\.00$/);
   assert.match(await popup.locator('#legend').textContent(), /Synthetic Desk .*rate missing/);
   assert.deepEqual((await storage())[key], before[key]);
+  for (const [mode, expectedWage, summary] of [
+    ['known', 16.5, /est \$52\.50$/],
+    ['blank', null, /est \$36\.00 for 2h of 3h$/],
+    ['zero', 0, /est \$36\.00$/],
+    ['conflict', null, /est \$36\.00 for 2h of 3h$/],
+  ]) {
+    await page.goto(dashboard + mode);
+    await page.bringToFront();
+    await popup.reload();
+    await popup.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Rates synced:'));
+    assert.match(await popup.locator('#status').textContent(),
+      expectedWage === null ? /Rates synced: 0 .*1 missing or conflicting/ : /Rates synced: 1\./);
+    const records = await storage();
+    assert.equal(records.wagesByJob['synthetic desk'].hourlyWage, expectedWage);
+    assert.equal(records.wagesByJob.tutor.hourlyWage, 18, 'absent job must keep its rate');
+    assert.deepEqual(records[key], before[key]);
+    assert.deepEqual(records[newKey], after[newKey]);
+    assert.deepEqual(records.historySettings, before.historySettings);
+
+    await page.goto(sheet);
+    await page.locator('tbody').evaluate(body => body.replaceChildren());
+    await page.bringToFront();
+    await popup.reload();
+    await popup.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Parsed'));
+    assert.match(await popup.locator('#summary').textContent(), summary);
+    const firstWeek = await popup.locator('.week-total').first().textContent();
+    if (expectedWage === null) assert.match(firstWeek, /rate missing$/);
+    if (mode === 'zero') assert.match(firstWeek, /est \$0\.00$/);
+  }
   assert.deepEqual(unexpected, []);
-  console.log(`PASS ${pin}: unpacked MV3 worker and content script, automatic opt-in, conflict preview/cancel/restore, partial pay estimates, local fixture only.`);
+  console.log(`PASS ${pin}: unpacked MV3 worker and content script, automatic opt-in, conflict preview/cancel/restore, partial pay estimates and dashboard refresh, local fixtures only.`);
 } finally {
   try { if (browser) await browser.close(); }
   finally { await rm(work, { recursive: true, force: true }); }

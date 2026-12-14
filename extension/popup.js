@@ -439,7 +439,7 @@ function earnings(days, totalHours) {
   let centMinutes = 0;
   for (const day of days) {
     for (const { hours, hourlyWage } of day.segments) {
-      if (!Number.isFinite(hourlyWage) || hourlyWage <= 0) continue;
+      if (!Number.isFinite(hourlyWage) || hourlyWage < 0) continue;
       const minutes = Math.round(hours * 60);
       pricedMinutes += minutes;
       centMinutes += Math.round(hourlyWage * 100) * minutes;
@@ -564,7 +564,7 @@ function renderLegend(jobSummaries) {
   }
   legendEl.style.display = '';
   legendEl.innerHTML = jobSummaries.map(j =>
-    `<span class="legend-item${j.isCurrent ? ' current' : ''}"><span class="legend-dot" style="background:${j.color}"></span>${esc(j.jobTitle)} <span class="legend-hours">${formatHours(j.totalHours)}</span>${Number.isFinite(j.hourlyWage) && j.hourlyWage > 0 ? ` <span class="legend-hours">@ ${formatCurrency(j.hourlyWage)}/h</span>` : ' · rate missing'}</span>`
+    `<span class="legend-item${j.isCurrent ? ' current' : ''}"><span class="legend-dot" style="background:${j.color}"></span>${esc(j.jobTitle)} <span class="legend-hours">${formatHours(j.totalHours)}</span>${Number.isFinite(j.hourlyWage) && j.hourlyWage >= 0 ? ` <span class="legend-hours">@ ${formatCurrency(j.hourlyWage)}/h</span>` : ' · rate missing'}</span>`
   ).join('');
 }
 
@@ -660,7 +660,8 @@ async function main() {
         jobTitleEl.textContent = 'Wage Sync';
         jobTitleEl.style.display = 'block';
       }
-      setStatus(`Synced wages for ${resp.count} job${resp.count === 1 ? '' : 's'}. Open a timesheet to see earnings.`, false);
+      const unavailable = resp.unavailable ? ` · ${resp.unavailable} missing or conflicting` : '';
+      setStatus(`Rates synced: ${resp.count}${unavailable}. Open a timesheet to see earnings.`, false);
       await renderManagement();
       return;
     } catch (err) {

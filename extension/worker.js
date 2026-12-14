@@ -51,11 +51,24 @@ async function updateTimesheets(message) {
 async function saveWages(wages) {
   const { wagesByJob = {} } = await storage.get('wagesByJob');
   const lastUpdated = new Date().toISOString();
+  const observed = new Map();
   for (const { jobTitle, hourlyWage } of wages) {
     const key = jobTitle.trim().toLowerCase().replace(/\s+/g, ' ');
-    if (key) put(wagesByJob, key, { jobTitle, hourlyWage, lastUpdated });
+    if (!key) continue;
+    const rate = Number.isFinite(hourlyWage) && hourlyWage >= 0 ? hourlyWage : null;
+    const prior = observed.get(key);
+    // A title can identify multiple hires. A blank rate or disagreement
+    // anywhere in this refresh must not inherit a wage or guess a winner.
+    const agreed = !prior || prior.hourlyWage === rate ? rate : null;
+    observed.set(key, { jobTitle, hourlyWage: agreed, lastUpdated });
+  }
+  let unavailable = 0;
+  for (const [key, wage] of observed) {
+    if (wage.hourlyWage === null) unavailable++;
+    put(wagesByJob, key, wage);
   }
   await storage.set({ wagesByJob });
+  return { count: observed.size - unavailable, unavailable };
 }
 
 function timesheetSender(sender) {

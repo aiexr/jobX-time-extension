@@ -154,10 +154,14 @@
   }
 
   function parseWage(text) {
-    const n = String(text || '').replace(/[^0-9.]/g, '');
-    const value = Number(n);
-    if (!Number.isFinite(value) || value <= 0) return null;
-    return Math.round(value * 100) / 100;
+    // Read a single dollar amount. Stripping arbitrary characters would
+    // turn negative wages or text such as "0 or more" into a valid rate.
+    const amount = String(text || '').trim().match(
+      /^\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?(?:\s*(?:\/\s*(?:hr|hour)|per\s+(?:hr|hour)|hourly))?$/i,
+    );
+    if (!amount) return null;
+    const cents = Number(amount[1].replaceAll(',', '')) * 100 + Number((amount[2] || '').padEnd(2, '0'));
+    return Number.isSafeInteger(cents) ? cents / 100 : null;
   }
 
   function extractDashboardWages() {
@@ -171,7 +175,7 @@
       const wageEl = row.querySelector('td[data-title="Wage"]');
       const jobTitle = titleEl ? titleEl.textContent.trim() : '';
       const hourlyWage = parseWage(wageEl ? wageEl.textContent : '');
-      if (!jobTitle || hourlyWage === null) return;
+      if (!jobTitle) return;
       wages.push({ jobTitle, hourlyWage });
     });
 
@@ -255,8 +259,8 @@
     if (msg && msg.type === 'GET_WAGE_DATA') {
       try {
         const wages = extractDashboardWages();
-        const save = wages.length ? write({ type: 'SAVE_WAGES', wages }) : Promise.resolve();
-        save.then(() => sendResponse({ ok: true, wages, count: wages.length }),
+        const save = wages.length ? write({ type: 'SAVE_WAGES', wages }) : Promise.resolve({ count: 0, unavailable: 0 });
+        save.then(result => sendResponse({ ok: true, wages, ...result }),
           error => sendResponse({ ok: false, error: error.message }));
       } catch (err) {
         sendResponse({ ok: false, error: String(err && err.message || err) });

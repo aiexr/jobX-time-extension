@@ -475,6 +475,53 @@ test('empty weeks have no estimate and out-of-period wages do not affect coverag
   assert.match(get('status').textContent, /dashboard/);
 });
 
+test('dashboard refresh clears unreadable rates, preserves absent titles, and counts explicit zero as known', async () => {
+  const ext = extension();
+  await sheet(ext, '', '', [], '', [['Desk', '$21'], ['Lab', '$16'], ['Tutor', '$18']]);
+  await sheet(ext, 'desk', 'Desk', [row(sun, '1 hr')]);
+  const lab = await sheet(ext, 'lab', 'Lab', [row(sat, '2 hrs')]);
+  for (const unreadable of ['', '—', 'Contact supervisor', '$12 or $14', '-$3.00', '0 or more', '$00.001']) {
+    const refresh = await sheet(ext, '', '', [], '', [['Desk', '$21'], ['Lab', unreadable]]);
+    assert.equal(refresh.count, 1);
+    assert.equal(refresh.unavailable, 1);
+    assert.equal(ext.data.wagesByJob.lab.hourlyWage, null);
+    assert.equal(ext.data.wagesByJob.tutor.hourlyWage, 18);
+    const { get } = await popup(ext, lab);
+    assert.match(get('summary').textContent, /est \$21\.00 for 1h of 3h$/);
+    assert.match(get('chart').children[15].innerHTML, /rate missing/);
+  }
+  const zero = await sheet(ext, '', '', [], '', [['Lab', '$0.00']]);
+  assert.equal(zero.count, 1);
+  assert.equal(zero.unavailable, 0);
+  assert.equal(ext.data.wagesByJob.lab.hourlyWage, 0);
+  const { get } = await popup(ext, lab);
+  assert.match(get('summary').textContent, /est \$21\.00$/);
+  assert.match(get('chart').children[15].innerHTML, /est \$0\.00$/);
+  assert.match(get('legend').innerHTML, /Lab .*@ \$0\.00\/h/);
+  assert.doesNotMatch(get('status').textContent, /dashboard/);
+});
+
+test('one dashboard refresh never guesses when normalized titles have different or unknown rates', async () => {
+  const ext = extension();
+  const open = wages => sheet(ext, '', '', [], '', wages);
+  await open([['Help Desk', '$23']]);
+  const response = await sheet(ext, 'desk', 'Help Desk', [row(sun, '1 hr')]);
+  const one = [' HELP desk ', '$17.50/hr'];
+  const two = ['Help  Desk', '$22'];
+  const unknown = ['Help Desk', '\u00a0'];
+  for (const rows of [[one, two], [two, one], [one, unknown], [unknown, one], [one, unknown, one]]) {
+    const result = await open(rows);
+    assert.equal(result.count, 0);
+    assert.equal(result.unavailable, 1);
+    assert.equal(ext.data.wagesByJob['help desk'].hourlyWage, null);
+    assert.match((await popup(ext, response)).get('summary').textContent, /rate missing$/);
+  }
+  const consistent = await open([one, ['help desk', '$17.50']]);
+  assert.equal(consistent.count, 1);
+  assert.equal(consistent.unavailable, 0);
+  assert.match((await popup(ext, response)).get('summary').textContent, /est \$17\.50$/);
+});
+
 test('week-two popup keeps the first week of the displayed fortnight and excludes the next period', async () => {
   const ext = extension();
   const period = 'March 2 – March 15';
