@@ -106,3 +106,8 @@ h1{font-size:15px;letter-spacing:-.03em;margin:0}
 #check-list li+li{border-top:1px solid var(--line)}
 #check-list li.copy{color:var(--muted)}
 #reconcile input[aria-invalid=true]{border-color:#b34a30}
+
+.student-calendar{display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer}
+.student-calendar input{margin:0;accent-color:#147c75}
+#payday-view .paycheck:empty,#reconcile .paycheck:empty{display:none}
+#payday-view .paycheck,#reconcile .paycheck{color:var(--blue);background:var(--soft);padding:6px 8px;border-radius:5px}

@@ -72,6 +72,8 @@
             <div class="history-summary" id="check-totals"></div>
             <p id="check-gross"></p>
             <p id="check-context"></p>
+            <label class="student-calendar"><input type="checkbox" id="check-calendar" autocomplete="off" /> Check Dartmouth student calendar (2026–27)</label>
+            <p id="check-paycheck" class="paycheck" role="status"></p>
             <div class="controls" id="check-scope" hidden>
               <label for="check-job">Job to check</label>
               <select id="check-job"></select>
@@ -129,10 +131,12 @@
         </details>
       </section>
       <section id="payday-view" hidden aria-label="Check gross pay">
+        <label class="student-calendar"><input type="checkbox" id="payday-calendar" autocomplete="off" disabled /> Use Dartmouth student calendar (2026–27)</label>
         <div class="controls">
-          <label for="payday-period">Dates on pay stub</label>
+          <label for="payday-period" id="payday-period-label">Dates on pay stub</label>
           <select id="payday-period" disabled></select>
         </div>
+        <p id="payday-paycheck" class="paycheck" role="status"></p>
         <div class="controls">
           <label for="payday-job">Job</label>
           <select id="payday-job" disabled></select>
@@ -172,6 +176,7 @@
     </div>
     <script src="history.js"></script>
     <script src="comparisons.js"></script>
+    <script src="student-calendar.js"></script>
     <script src="payday.js"></script>
     <script src="reconciliation.js"></script>
     <script src="popup.js"></script>

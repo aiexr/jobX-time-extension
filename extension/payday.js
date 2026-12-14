@@ -3,6 +3,9 @@
 function initPayday(history, storage, formatHours, formatCurrency, downloadFile) {
   const el = name => document.getElementById('payday-' + name);
   const period = el('period');
+  const calendar = el('calendar');
+  const periodEnds = new Map();
+  let manualStart = '';
   const scope = el('job');
   const gross = el('gross');
   const confirm = el('confirm');
@@ -182,7 +185,7 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
     else if (actual === null) output.textContent = 'Use dollars and cents, like 126.75.';
     else if (!confirm.checked) output.textContent = 'Confirm the shifts and rates before comparing.';
     else {
-      candidate = { start: period.value, end: offset(period.value, 13), gross: actual, estimate, minutes,
+      candidate = { start: period.value, end: periodEnds.get(period.value), gross: actual, estimate, minutes,
         oneJob: !!scope.value, overlaps: !el('review').hidden, trimmed: saved.trimmed };
       const diff = actual - estimate;
       output.textContent = diff === 0 ? 'Gross matches the estimate.' :
@@ -192,6 +195,7 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
   }
 
   function reset() {
+    el('paycheck').textContent = '';
     candidate = null;
     feedback.textContent = '';
     updateSave();
@@ -211,8 +215,13 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
     reset();
     notice.textContent = '';
     const start = period.value;
-    if (!start) return;
-    const end = offset(start, 13);
+    const end = periodEnds.get(start);
+    if (calendar.checked) {
+      el('paycheck').textContent = end ? DartmouthStudent.label(start, end) :
+        (periodEnds.size ? 'Showing published work periods with saved shifts.' : 'No saved shifts in published work periods.') +
+        ' Uncheck for manual dates.';
+    }
+    if (!end) return;
     rows = history.paydayRows(saved.shifts.filter(s =>
       s.day >= start && s.day <= end && (!scope.value || s.job === scope.value)));
     if (!rows.length) {
@@ -286,9 +295,40 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
     return [title, hire, host.replace(/\.studentemployment\.ngwebsolutions\.com$/, '')].filter(Boolean).join(' · ');
   }
 
+  function populatePeriods() {
+    periodEnds.clear();
+    el('period-label').textContent = calendar.checked ? 'Work period' : 'Dates on pay stub';
+    period.replaceChildren(new Option(calendar.checked ? 'Choose a work period' : 'Choose a two-week period', ''));
+    if (calendar.checked) {
+      for (const { start, end } of DartmouthStudent.forDays(saved.days.keys())) periodEnds.set(start, end);
+    } else {
+      // History stores dates, not pay-period boundaries. A saved shift
+      // could be from either week. Let the user match their actual stub.
+      const starts = new Set();
+      for (const day of saved.days.keys()) {
+        const sunday = history.weekStart(day);
+        starts.add(sunday);
+        starts.add(offset(sunday, -7));
+      }
+      for (const start of [...starts].sort().reverse()) periodEnds.set(start, offset(start, 13));
+    }
+    for (const [start, end] of periodEnds) period.add(new Option(start + ' – ' + end, start));
+    period.disabled = !periodEnds.size;
+    period.value = !calendar.checked && periodEnds.has(manualStart) ? manualStart : '';
+  }
+
+  function clearCalendar() {
+    calendar.checked = false;
+    calendar.disabled = true;
+    manualStart = '';
+    periodEnds.clear();
+    el('period-label').textContent = 'Dates on pay stub';
+  }
+
   async function open() {
     const current = ++revision;
     snapshots = undefined;
+    clearCalendar();
     reset();
     renderSaved();
     loadSaved();
@@ -305,25 +345,20 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
         notice.textContent = 'Save a timesheet in History first.';
         return;
       }
-      // History stores dates, not pay-period boundaries. A saved shift
-      // could be from either week. Let the user match their actual stub.
-      const starts = new Set();
-      for (const day of saved.days.keys()) {
-        const sunday = history.weekStart(day);
-        starts.add(sunday);
-        starts.add(offset(sunday, -7));
-      }
-      for (const start of [...starts].sort().reverse()) {
-        period.add(new Option(start + ' – ' + offset(start, 13), start));
-      }
       for (const job of saved.jobs.keys()) scope.add(new Option(jobName(job), job));
-      period.disabled = scope.disabled = false;
+      calendar.disabled = scope.disabled = false;
+      populatePeriods();
       notice.textContent = '';
     } catch {
       if (current === revision) notice.textContent = 'Could not read saved shifts. Reopen Payday to try again.';
     }
   }
 
+  calendar.addEventListener('change', () => {
+    if (calendar.checked) manualStart = period.value;
+    populatePeriods();
+    select();
+  });
   period.addEventListener('change', select);
   scope.addEventListener('change', select);
   gross.addEventListener('input', compare);
@@ -345,6 +380,7 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
     revision++;
     readVersion++;
     snapshots = undefined;
+    clearCalendar();
     el('saved').open = false;
     renderSaved();
     reset();

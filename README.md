@@ -41,6 +41,10 @@ When sheets overlap, the extension keeps the newest copy of each shift. It compa
 
 Open **Payday** and choose the two weeks printed on your stub. You’ll see possible Sunday starts because History saves shift dates, not pay periods. Pick one job or keep all jobs. Payday uses saved History, not the rolling chart or History filters.
 
+If you use Dartmouth’s student payroll, turn on **Use Dartmouth student calendar (2026–27)**. The same picker will show only published work periods containing saved shifts. Select one to see its **published paycheck date** separately. For example, work from December 20, 2026 through January 2, 2027 has a scheduled paycheck date of January 8, 2027. Bank timing may vary. Uncheck the box to return to your manual dates. Switching modes clears unsaved comparison inputs.
+
+The extension includes the [2026 student calendar](https://www.dartmouth.edu/finance/documents/employee_services_tab_documents/student2026.pdf) and [2027 student calendar](https://www.dartmouth.edu/finance/documents/employee_services_tab_documents/2student2027.pdf) from [Dartmouth Payroll](https://www.dartmouth.edu/finance/employee-services/payroll/index.php), checked December 14, 2026. They cover work from December 21, 2025 through December 18, 2027. Use manual dates outside that range or for other payrolls. The calendars work offline and don’t update automatically.
+
 Expand a job to see the date, times and source sheet for each shift. If times overlap, review the highlighted rows. Matching copies start with just the newest checked. Different jobs, repeated rows and shifts with different times start checked separately. Uncheck any duplicates, then confirm your selection. This changes only the current estimate and CSV, not History.
 
 Check the hourly rates against what applied then. Dashboard rates can change, and a missing or ambiguous rate needs your input. Enter the gross amount, not take-home pay, and confirm the shifts and rates cover the same work. The difference appears only when every shift has a rate.
@@ -56,6 +60,8 @@ Open **Saved comparisons** to review or delete snapshots. They stay as you saved
 ## Review a saved pay period
 
 In **History → Review saved pay periods**, choose a Payday snapshot. Compare the gross you entered with the estimate saved at the time, then compare the selected hours with the shifts History has now. Grid filters and current rates don't affect the review. A one-job snapshot has no job ID, so choose the job yourself. The original shift list and overlap choices can't be recovered from totals.
+
+For a Dartmouth student comparison, choose **Check Dartmouth student calendar (2026–27)** to look up the scheduled paycheck date. Both work dates must match a published period. The lookup leaves the saved comparison unchanged.
 
 Select a date to see the local shifts and source sheets. History counts overnight shifts on their start date and excludes older matching copies. Look for changed times, missing sheets and overlaps if totals differ. Equal totals don't prove the same shifts were used.
 

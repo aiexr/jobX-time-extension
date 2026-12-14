@@ -133,6 +133,7 @@ async function popup(ext, response) {
   });
   vm.runInContext(source('history.js'), context);
   vm.runInContext(source('comparisons.js'), context);
+  vm.runInContext(source('student-calendar.js'), context);
   vm.runInContext(source('payday.js'), context);
   vm.runInContext(source('reconciliation.js'), context);
   await vm.runInContext(source('popup.js'), context);
@@ -1507,4 +1508,126 @@ test('Review counts overnight work by start date across New Year and suppresses 
   choose();
   assert.match(field('caution').textContent, /invalid/);
   assert.equal(field('current').hidden, true);
+});
+
+test('Dartmouth student calendar covers only the two published schedules, including their boundary days', () => {
+  const calendar = vm.runInNewContext(source('student-calendar.js') + '\nDartmouthStudent');
+  const dates = [];
+  for (let day = Date.parse('2025-12-21'); day <= Date.parse('2027-12-18'); day += 86400000) {
+    const key = new Date(day).toISOString().slice(0, 10);
+    dates.push(key);
+    assert.equal(calendar.forDays([key]).length, 1, key);
+  }
+  const periods = calendar.forDays(dates);
+  assert.equal(periods.length, 52);
+  assert.equal(calendar.forDays(['2025-12-20', '2027-12-19']).length, 0);
+  assert.match(calendar.label('2025-12-21', '2026-01-03'), /2026-01-09/);
+  assert.match(calendar.label('2027-12-05', '2027-12-18'), /2027-12-24/);
+  assert.match(calendar.label('2026-12-20', '2027-01-01'), /No exact work period/);
+  for (const { start, end, paycheck } of periods) {
+    assert.equal(Date.parse(end) - Date.parse(start), 13 * 86400000);
+    assert.equal(new Date(start).getUTCDay(), 0);
+    assert.ok(paycheck > end);
+  }
+});
+
+test('Payday opts in to published work dates in place, keeping manual dates and excluding adjacent shifts', async () => {
+  const ext = extension();
+  await H.configure(ext.local, 'enable');
+  await popup(ext, await sheet(ext, 'fixture', 'Library', [
+    row('Saturday, December 19, 2026', '2 hrs'),
+    row('Sunday, December 20, 2026', '1 hr'),
+    row('Saturday, January 2, 2027', '30 mins'),
+    row('Sunday, January 3, 2027', '3 hrs'),
+    row('Sunday, December 19, 2027', '4 hrs'),
+  ]));
+  ext.data.wagesByJob = { library: { hourlyWage: 10 } };
+  const before = structuredClone(ext.data);
+  const { field, get, check, select, enter } = await payday(ext);
+  const options = () => field('period').children.slice(1).map(o => o.value);
+  const manual = options();
+  assert.equal(field('calendar').checked, false);
+  assert.ok(manual.includes('2026-12-13'));
+  select('period', '2026-12-13');
+  enter(field('gross'), '30');
+  check();
+  assert.equal(field('save').disabled, false);
+  assert.equal(field('paycheck').textContent, '');
+  check(field('calendar'));
+  assert.deepEqual(options(), ['2027-01-03', '2026-12-20', '2026-12-06']);
+  assert.equal(field('period').value, '');
+  assert.equal(field('save').disabled, true);
+  assert.equal(field('export').disabled, true);
+  assert.equal(field('gross').value, '');
+  assert.equal(field('confirm').checked, false);
+  for (const [start, date, hours] of [
+    ['2026-12-06', '2026-12-25', '2h'],
+    ['2027-01-03', '2027-01-22', '3h'],
+    ['2026-12-20', '2027-01-08', '1h 30m'],
+  ]) {
+    select('period', start);
+    assert.ok(field('paycheck').textContent.includes('Published paycheck date · ' + date));
+    assert.ok(field('estimate').textContent.endsWith(' · ' + hours));
+  }
+  assert.deepEqual(ext.data, before);
+  enter(field('gross'), '15');
+  check();
+  ext.confirm = () => true;
+  await field('save').events.click();
+  const saved = { ...comparison, start: '2026-12-20', end: '2027-01-02', minutes: 90, gross: 1500 };
+  assert.deepEqual(ext.data, { ...before, [comparisonKey]: [saved] });
+  check(field('calendar'), false);
+  assert.deepEqual(options(), manual);
+  assert.equal(field('period').value, '2026-12-13');
+  assert.equal(field('paycheck').textContent, '');
+  assert.equal(field('gross').value, '');
+  check(field('calendar'));
+  select('period', '2026-12-20');
+  get('history-tab').events.click();
+  assert.equal(field('calendar').checked, false);
+  assert.equal(field('paycheck').textContent, '');
+  assert.deepEqual(ext.data, { ...before, [comparisonKey]: [saved] });
+});
+
+test('Payday with only uncovered shifts offers manual dates without a calendar guess', async () => {
+  const ext = extension();
+  await H.configure(ext.local, 'enable');
+  await popup(ext, await sheet(ext, 'fixture', 'Desk', [row('Sunday, December 19, 2027', '1 hr')]));
+  const { field, check, select } = await payday(ext);
+  check(field('calendar'));
+  assert.equal(field('period').disabled, true);
+  assert.equal(field('period').children.length, 1);
+  assert.match(field('paycheck').textContent, /Uncheck for manual dates/);
+  check(field('calendar'), false);
+  assert.equal(field('period').disabled, false);
+  select('period', '2027-12-19');
+  assert.equal(field('check').hidden, false);
+  assert.equal(field('paycheck').textContent, '');
+});
+
+test('History looks up exact dates only on request, even after shifts are cleared, without rewriting a snapshot', async () => {
+  const ext = extension();
+  ext.data[comparisonKey] = [
+    { ...comparison, start: '2026-12-20', end: '2027-01-02' },
+    { ...comparison, start: '2026-12-13', end: '2026-12-26' },
+    comparison,
+  ];
+  const before = structuredClone(ext.data);
+  const { field, select, panel } = await review(ext);
+  select('period', '0');
+  assert.equal(field('paycheck').textContent, '');
+  field('calendar').checked = true;
+  field('calendar').events.change();
+  assert.match(field('paycheck').textContent, /2027-01-08.*Bank timing may vary/);
+  for (const index of ['1', '2']) {
+    select('period', index);
+    assert.match(field('paycheck').textContent, /No exact work period/);
+    assert.doesNotMatch(field('paycheck').textContent, /2027-01-08/);
+  }
+  select('period', '0');
+  panel.open = false;
+  await panel.events.toggle();
+  assert.equal(field('calendar').checked, false);
+  assert.equal(field('paycheck').textContent, '');
+  assert.deepEqual(ext.data, before);
 });
