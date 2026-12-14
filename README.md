@@ -43,6 +43,20 @@ node --test tests/history.test.js tests/legacy.test.js
 
 Run both files as one gate. They cover the original pay-period parser, manual history, backup and export, weekly goal and navigation, and automatic capture opt-in and page restrictions. The fixtures use invented rows, local dates, independent storage snapshots, and in-memory message and popup events. They do not connect to JobX or exercise real browser rendering.
 
+## Optional offline Chromium acceptance
+
+To exercise the unpacked extension, use Node 22+, Git, tar, an existing Playwright Core installation and a Chromium build supporting the DevTools `Extensions.loadUnpacked` and `Extensions.getExtensions` commands:
+
+```sh
+PLAYWRIGHT_CORE_PATH=/absolute/path/to/playwright-core/index.js \
+CHROMIUM_EXECUTABLE=/absolute/path/to/chromium \
+node tests/browser-release-acceptance.mjs
+```
+
+The check runs the **committed** `extension/` from HEAD, not uncommitted edits. Set `JOBX_FIXTURE_COMMIT` to a trusted full local commit SHA to retest a specific build. The success line identifies the commit tested.
+
+The browser uses a disposable profile, blocks outbound HTTP(S), and serves one synthetic timesheet from disk at an intercepted URL matching the extension's host permissions. No account, real records or server are needed. The check exercises the MV3 worker, content script, separate automatic capture opt-in and backup preview, cancellation and conflict resolution.
+
 ## Manual review checklist
 
 - Load unpacked and refresh test tabs. Check the default 14 days, two jobs on the same day, multiple shifts, both weekly totals, and estimates before/after dashboard wage sync. Open two popups close together and remove one saved sheet; unrelated jobs should remain. Check submitted blank fallback and stale locked expiry.
