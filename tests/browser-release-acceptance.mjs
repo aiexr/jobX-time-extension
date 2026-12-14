@@ -204,15 +204,23 @@ try {
   assert.equal(after.historySettings.automatic, false);
   // Give the other week a cached job with a rate. The fixture's own
   // hour has no wage, so it must not be offered as an estimated $0.
+  // Reopen a blank draft using cached shifts. Resaving a nonempty
+  // historical fixture would expire the other job against today's date.
+  await page.locator('tbody').evaluate(body => body.replaceChildren());
   await popup.evaluate(() => chrome.storage.local.set({
     wagesByJob: { tutor: { jobTitle: 'Tutor', hourlyWage: 18 } },
     timesheets: {
+      'fixture-local': {
+        tsId: 'fixture-local', jobTitle: 'Synthetic Desk',
+        entries: [{ dateKey: '2025-03-09', hours: 1 }], byDay: { '2025-03-09': 1 },
+      },
       tutor: { tsId: 'tutor', jobTitle: 'Tutor', byDay: { '2025-03-16': 2 } },
     },
   }));
   await page.bringToFront();
   await popup.reload();
-  await popup.waitForFunction(() => document.querySelector('#summary').textContent.includes('3h total'));
+  await popup.waitForFunction(() => document.querySelector('#status').textContent.length > 0);
+  assert.match(await popup.locator('#summary').textContent(), /^3h total/);
   assert.match(await popup.locator('#summary').textContent(), /est \$36\.00 for 2h of 3h$/);
   const weeks = await popup.locator('.week-total').allTextContents();
   assert.match(weeks[0], /rate missing/);
