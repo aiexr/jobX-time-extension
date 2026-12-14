@@ -61,6 +61,17 @@
             <div id="weekly-progress" hidden></div>
           </div>
         </div>
+        <details id="week-plan" class="management">
+          <summary>Plan this week</summary>
+          <strong id="plan-week"></strong>
+          <p id="plan-warning"></p>
+          <div class="plan-fields">
+            <label>Target hours <input id="plan-target" inputmode="decimal" autocomplete="off" aria-describedby="plan-help" /></label>
+            <label>Additional hours <input id="plan-extra" inputmode="decimal" placeholder="0" autocomplete="off" aria-describedby="plan-help" /></label>
+          </div>
+          <div id="plan-result" role="status"></div>
+          <p id="plan-help">Use decimal hours (1.5 = 1h 30m). Nothing here is saved.</p>
+        </details>
         <details id="history-options" class="management">
           <summary>History options</summary>
           <label><input id="automatic-capture" type="checkbox" aria-describedby="automatic-capture-hint" disabled /> Save timesheets when visited</label>

@@ -27,6 +27,8 @@ A dash means no saved hours, not necessarily a day off. **All saved hours** and 
 
 Set a **Weekly goal** in **History options** (0.05–168 hours in 3-minute steps). Progress counts all saved jobs for the full Sunday–Saturday week, regardless of filters. Save a blank goal to turn it off. The goal stays local and isn't exported or backed up.
 
+Select a day and open **Plan this week** to try a target and additional hours without changing your goal or shifts. For example, with 6 hours saved, a target of 10 and another 2.5 hours, you'd have 1h 30m left. Estimates count all jobs, including those hidden by filters. Check for missing or overlapping shifts. Changing weeks or leaving History clears your inputs.
+
 ### What counts toward your totals
 
 History keeps the **160 most recently saved timesheets**, each with up to **150 shifts**. Back up before adding a new sheet when full. The oldest saved sheet then drops out of your totals. History shows how many sheets you have and whether any have dropped out since you last cleared it.

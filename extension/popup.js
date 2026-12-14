@@ -18,6 +18,11 @@ const exportWeeksButton = document.getElementById('export-history-weeks');
 const goalInput = document.getElementById('weekly-goal');
 const goalButton = document.getElementById('save-goal');
 let goalMinutes;
+const planner = document.getElementById('week-plan');
+const targetInput = document.getElementById('plan-target');
+const extraInput = document.getElementById('plan-extra');
+let plannedWeek;
+let observedMinutes = 0;
 const backupButton = document.getElementById('backup-history');
 const restoreFile = document.getElementById('restore-file');
 const restoreStatus = document.getElementById('restore-status');
@@ -54,7 +59,11 @@ function showView(view) {
   if (view === 'payday') payday.open();
   else payday.close();
   if (view === 'history') activeDay?.scrollIntoView({ block: 'nearest' });
-  else if (selection) resetRestore();
+  else {
+    if (selection) resetRestore();
+    planner.open = false;
+    resetPlan();
+  }
 }
 
 function jobLabel(key) {
@@ -70,10 +79,6 @@ function hoursLabel(minutes) {
 function renderWeeklyGoal(week) {
   const progress = document.getElementById('weekly-progress');
   progress.hidden = !goalMinutes;
-  if (!goalMinutes) {
-    progress.textContent = '';
-    return;
-  }
   // Use the full saved week, even if a job or year filter hides some shifts.
   const day = new Date(`${week}T12:00:00`);
   let observed = 0;
@@ -81,7 +86,56 @@ function renderWeeklyGoal(week) {
     observed += saved.days.get(H.calendarKey(day))?.minutes || 0;
   }
   const amount = observed ? `${hoursLabel(observed)} observed` : 'No saved hours';
-  progress.textContent = `All jobs · Week of Sun ${week} · ${amount} / ${hoursLabel(goalMinutes)} goal`;
+  progress.textContent = goalMinutes ? `All jobs · Week of Sun ${week} · ${amount} / ${hoursLabel(goalMinutes)} goal` : '';
+  observedMinutes = observed;
+  if (plannedWeek !== week) {
+    plannedWeek = week;
+    resetPlan();
+  }
+}
+
+function resetPlan() {
+  targetInput.value = goalMinutes ? String(goalMinutes / 60) : '';
+  extraInput.value = '';
+  document.getElementById('plan-result').textContent = '';
+  if (planner.open) openPlan();
+}
+
+function openPlan() {
+  if (!planner.open || !plannedWeek) return;
+  // Include both neighboring dates to catch overnight overlaps. Count the
+  // full shift on its recorded date, exactly as History does.
+  const day = new Date(`${plannedWeek}T12:00:00`);
+  day.setDate(day.getDate() - 1);
+  const before = H.calendarKey(day);
+  day.setDate(day.getDate() + 8);
+  const after = H.calendarKey(day);
+  const nearby = saved.shifts.filter(s => s.day >= before && s.day <= after);
+  const conflict = H.paydayRows(nearby).some(r => r.day >= plannedWeek && r.day < after && r.overlap);
+  document.getElementById('plan-week').textContent =
+    `Week of Sun ${plannedWeek} · All jobs · ${observedMinutes ? hoursLabel(observedMinutes) + ' saved' : 'No saved hours'}`;
+  const warning = document.getElementById('plan-warning');
+  warning.textContent = [
+    saved.trimmed && 'Older sheets were dropped.',
+    conflict && 'Some shifts overlap or have copies. Check for double counting.',
+    'Estimates use saved shifts only. Missing hours can change the result.',
+  ].filter(Boolean).join(' ');
+  renderPlan();
+}
+
+function renderPlan() {
+  const target = H.parseGoalHours(targetInput.value.trim());
+  const extra = H.parseGoalHours(extraInput.value.trim() || '0', true);
+  const result = document.getElementById('plan-result');
+  if (target === null || extra === null) {
+    result.textContent = target === null ? 'Enter a target of 0.05–168 hours in steps of 0.05.' :
+      'Enter 0–168 additional hours in steps of 0.05.';
+    return;
+  }
+  const projected = observedMinutes + extra;
+  const gap = target - projected;
+  const difference = gap ? `${hoursLabel(Math.abs(gap))} ${gap > 0 ? 'to target' : 'over target'}` : 'At target';
+  result.textContent = `Estimated total: ${formatHours(projected / 60)} · ${difference}`;
 }
 
 async function saveWeeklyGoal(event) {
@@ -90,6 +144,7 @@ async function saveWeeklyGoal(event) {
   goalInput.disabled = goalButton.disabled = true;
   try {
     goalMinutes = await write({ type: 'SAVE_WEEKLY_GOAL', hours: goalInput.value });
+    plannedWeek = undefined;
     renderWeeklyGoal(H.weekStart(selectedDay));
     status.classList.remove('error');
     status.textContent = goalMinutes ? 'Goal saved locally.' : 'Goal cleared.';
@@ -234,6 +289,7 @@ async function renderHistory() {
     goalInput.disabled = goalButton.disabled = false;
   }
   saved = H.summarize(all, config.epoch);
+  plannedWeek = undefined;
   const previous = jobScope.value;
   jobScope.replaceChildren(new Option('All saved jobs', ''));
   for (const key of [...saved.jobs.keys()].sort((a, b) => jobLabel(a).localeCompare(jobLabel(b)))) {
@@ -403,6 +459,9 @@ function initHistory() {
   clearButton.addEventListener('click', () => {
     if (confirm('Clear all saved history across jobs and years? Pay-period data, wages and Payday comparisons are unaffected.')) configureHistory('clear');
   });
+  planner.addEventListener('toggle', openPlan);
+  targetInput.addEventListener('input', renderPlan);
+  extraInput.addEventListener('input', renderPlan);
   document.getElementById('goal-form').addEventListener('submit', saveWeeklyGoal);
   exportButton.addEventListener('click', exportHistory);
   exportWeeksButton.addEventListener('click', exportHistoryWeeks);

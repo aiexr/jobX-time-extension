@@ -26,15 +26,22 @@
     return Number.isInteger(minutes) && minutes > 0 && minutes <= 168 * 60 && minutes % 3 === 0;
   }
 
+  function parseGoalHours(hours, allowZero = false) {
+    if (typeof hours !== 'string' || !/^(?:\d{1,3}|\d{0,3}\.\d{1,2})$/.test(hours)) return null;
+    const value = Number(hours);
+    if (allowZero && value === 0) return 0;
+    const minutes = Math.round(value * 60);
+    return validGoalMinutes(minutes) && minutes / 60 === value ? minutes : null;
+  }
+
   function saveWeeklyGoal(storage, hours) {
     return enqueueWrite(async () => {
       if (hours === '') {
         await storage.remove(WEEKLY_GOAL);
         return null;
       }
-      const value = typeof hours === 'string' && /^(?:\d{1,3}|\d{0,3}\.\d{1,2})$/.test(hours) ? Number(hours) : NaN;
-      const minutes = Math.round(value * 60);
-      if (!validGoalMinutes(minutes) || minutes / 60 !== value) {
+      const minutes = parseGoalHours(hours);
+      if (minutes === null) {
         throw new Error('Enter 0.05–168 hours in steps of 0.05, or leave blank.');
       }
       await storage.set({ [WEEKLY_GOAL]: minutes });
@@ -473,7 +480,7 @@
 
   root.JobXHistory = {
     PREFIX, SETTINGS, RETENTION, WEEKLY_GOAL, MAX_OBSERVATIONS, MAX_SHIFTS, MAX_BACKUP_BYTES,
-    validGoalMinutes, saveWeeklyGoal,
+    validGoalMinutes, parseGoalHours, saveWeeklyGoal,
     localDay, calendarKey, weekStart, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV, toWeeklyCSV, paydayRows, paydayCSV,
     backupJSON, previewRestore, restore, capture, configure, enqueueWrite,
   };

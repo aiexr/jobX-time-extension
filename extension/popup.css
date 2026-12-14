@@ -32,9 +32,13 @@ h1{font-size:15px;letter-spacing:-.03em;margin:0}
 #period-totals,#coverage{display:block;color:var(--muted);font-size:11px}#coverage{margin:5px 0}#retention-warning{margin:4px 0 8px;color:#843a20;font-size:11px}
 #weekly-progress{margin-top:3px;color:var(--blue)}
 #goal-form{margin-bottom:8px;border-bottom:1px solid var(--line)}
-#weekly-goal{width:7em;max-width:100%;font:inherit;padding:4px;border:1px solid var(--line);border-radius:5px}
-#history-options{margin-top:7px;font-size:12px}
-#history-options>summary{padding:8px 0;color:var(--blue)}
+#weekly-goal,.plan-fields input{width:7em;max-width:100%;font:inherit;padding:4px;border:1px solid var(--line);border-radius:5px}
+#week-plan p{margin:4px 0;color:var(--muted)}
+.plan-fields{display:flex;flex-wrap:wrap;gap:6px 15px;margin:8px 0}
+.plan-fields input{display:block;margin-top:3px}
+#plan-result{font-weight:650;color:var(--blue)}
+#week-plan,#history-options{margin-top:7px;font-size:12px}
+#week-plan>summary,#history-options>summary{padding:8px 0;color:var(--blue)}
 #history-options p{margin:0 0 7px;color:var(--muted)}
 #history-options label{display:block;margin:10px 0 4px;font-weight:650}
 #restore-file{max-width:100%;font:inherit}

@@ -1239,3 +1239,80 @@ test('Unreadable or full comparison storage never silently replaces a snapshot',
   await reopened.field('clear').events.click();
   assert.equal(ext.data[comparisonKey], undefined);
 });
+
+test('week planner uses all saved jobs across Dec/Jan, previews changes in minutes and writes nothing', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  await ext.request({ type: 'SAVE_WEEKLY_GOAL', hours: '3.5' });
+  await popup(ext, await sheet(ext, 'a', 'Lab', [row('Tuesday, December 31, 2024', '30 mins')]));
+  const { get } = await popup(ext, await sheet(ext, 'b', 'Desk', [
+    row('Saturday, January 4, 2025', '1 hr'), row('Sunday, January 5, 2025', '2 hrs'),
+  ]));
+  get('history-tab').events.click();
+  const before = structuredClone(ext.data);
+  const plan = get('week-plan'), target = get('plan-target'), extra = get('plan-extra'), result = get('plan-result');
+  get('job-scope').value = get('job-scope').children.find(o => o.textContent.startsWith('Lab')).value;
+  get('year-scope').value = '2024';
+  get('job-scope').events.change();
+  plan.open = true;
+  plan.events.toggle();
+  assert.match(get('plan-week').textContent, /Sun 2024-12-29 .*All jobs .*1h 30m/);
+  assert.match(get('plan-warning').textContent, /saved shifts only/);
+  assert.doesNotMatch(get('plan-warning').textContent, /overlap/);
+  assert.equal(target.value, '3.5');
+  assert.match(result.textContent, /2h to target/);
+  extra.value = '1.25';
+  extra.events.input();
+  assert.match(result.textContent, /2h 45m .*45m to target/);
+  target.value = '2.75';
+  target.events.input();
+  assert.match(result.textContent, /At target/);
+  target.value = '2.7';
+  target.events.input();
+  assert.match(result.textContent, /3m over target/);
+  get('heatmap').children.find(b => b.dataset.day === '2024-12-30').events.click();
+  assert.equal(extra.value, '1.25');
+  get('heatmap').children.find(b => b.dataset.day === '2024-12-23').events.click();
+  assert.equal(extra.value, '');
+  assert.equal(target.value, '3.5');
+  assert.match(get('plan-week').textContent, /No saved hours/);
+  extra.value = '1';
+  extra.events.input();
+  get('period-tab').events.click();
+  assert.equal(plan.open, false);
+  assert.equal(extra.value, '');
+  assert.deepEqual(ext.data, before);
+});
+
+test('planner clears stale estimates for invalid input and accepts zero extra without a saved goal', async () => {
+  const { get } = await popup(extension(), null);
+  const plan = get('week-plan'), target = get('plan-target'), extra = get('plan-extra'), result = get('plan-result');
+  plan.open = true;
+  plan.events.toggle();
+  for (const bad of ['', '0', '-4', '168.05', '1e0', '0.02', 'NaN']) {
+    target.value = bad;
+    target.events.input();
+    assert.match(result.textContent, /^Enter a target/);
+  }
+  target.value = '.5';
+  for (const bad of ['-1', '1.01', '168.05', '1e1', 'Infinity']) {
+    extra.value = bad;
+    extra.events.input();
+    assert.match(result.textContent, /^Enter 0–168 additional/);
+  }
+  extra.value = '0';
+  extra.events.input();
+  assert.match(result.textContent, /0h .*30m to target/);
+});
+
+test('planner warns on prior Saturday overnight overlaps and dropped observations', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  await popup(ext, await sheet(ext, 'a', 'Desk', [row('Saturday, March 8, 2025', '2 hrs', '11:00 PM 1:00 AM')]));
+  ext.data[H.RETENTION] = { epoch: ext.data[H.SETTINGS].epoch };
+  const { get } = await popup(ext, await sheet(ext, 'b', 'Lab', [row(sun, '1 hr', '12:30 AM 1:30 AM')]));
+  get('week-plan').open = true;
+  get('week-plan').events.toggle();
+  assert.match(get('plan-week').textContent, /2025-03-09 .*1h saved$/);
+  assert.match(get('plan-warning').textContent, /dropped.*overlap.*double counting/);
+});
