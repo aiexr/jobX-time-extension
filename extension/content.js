@@ -79,14 +79,32 @@
     return byDay;
   }
 
-  function buildTwoWeekWindow(byDay) {
+  // The first shift may be in week two. Only trust a heading if both
+  // endpoints match a Sunday–Saturday fortnight containing that shift.
+  function confirmedPeriodStart(sunday, label) {
+    const range = label.match(/^([A-Za-z]+)\s+(\d{1,2})(?:,\s*(\d{4}))?\s*[-–—]\s*([A-Za-z]+)\s+(\d{1,2})(?:,\s*(\d{4}))?$/);
+    if (!range) return null;
+    const matches = (date, month, day, year) => date.getMonth() === MONTHS[month] &&
+      date.getDate() === Number(day) && (!year || date.getFullYear() === Number(year));
+    for (const offset of [0, -7]) {
+      const start = new Date(sunday);
+      start.setDate(start.getDate() + offset);
+      const end = new Date(start);
+      end.setDate(end.getDate() + 13);
+      if (matches(start, range[1], range[2], range[3]) && matches(end, range[4], range[5], range[6])) return start;
+    }
+    return null;
+  }
+
+  function buildTwoWeekWindow(byDay, payPeriod) {
     const keys = Object.keys(byDay).sort();
     if (keys.length === 0) return { days: [], startKey: null };
     const [y, m, d] = keys[0].split('-').map(Number);
     const first = new Date(y, m - 1, d);
     // Roll back to the most recent Sunday (getDay: Sun=0)
-    const start = new Date(first);
-    start.setDate(start.getDate() - start.getDay());
+    first.setDate(first.getDate() - first.getDay());
+    const confirmed = confirmedPeriodStart(first, payPeriod);
+    const start = confirmed || first;
     const days = [];
     for (let i = 0; i < 14; i++) {
       const cur = new Date(start);
@@ -94,13 +112,13 @@
       const key = toKey(cur);
       days.push({
         key,
-        date: cur.toISOString().slice(0, 10),
+        date: key,
         weekday: cur.toLocaleDateString(undefined, { weekday: 'short' }),
         label: cur.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
         hours: Math.round((byDay[key] || 0) * 100) / 100,
       });
     }
-    return { days, startKey: toKey(start) };
+    return { days, startKey: toKey(start), confirmedStart: confirmed && toKey(confirmed) };
   }
 
   function isSubmittedOrLocked() {
@@ -202,13 +220,16 @@
       try {
         const { entries, shifts, complete } = extractEntries();
         const byDay = aggregate(entries);
-        const win = buildTwoWeekWindow(byDay);
         const tsId = getTsId();
         const jobTitle = hireField('Hire Title') || 'Unknown Job';
         const payPeriod = getPayPeriod();
+        const win = buildTwoWeekWindow(byDay, payPeriod);
         const observation = { tsId, host: window.location.hostname, jobTitle, hireId: hireField('Hire ID'), shifts, complete };
         let response = { ok: true, entries, byDay, window: win, tsId, jobTitle, payPeriod, observation };
-        const save = tsId ? write({ type: 'SAVE_TIMESHEET', tsId, jobTitle, payPeriod, entries, byDay, submitted: !entries.length && isSubmittedOrLocked() }) : Promise.resolve();
+        const save = tsId ? write({
+          type: 'SAVE_TIMESHEET', tsId, jobTitle, payPeriod, entries, byDay,
+          confirmedStart: win.confirmedStart, submitted: !entries.length && isSubmittedOrLocked(),
+        }) : Promise.resolve();
         save
           .then((stored) => {
             if (stored && entries.length === 0 && stored.byDay) {
@@ -216,7 +237,7 @@
                 ...response,
                 entries: stored.entries || [],
                 byDay: stored.byDay,
-                window: buildTwoWeekWindow(stored.byDay),
+                window: buildTwoWeekWindow(stored.byDay, stored.payPeriod || payPeriod),
                 jobTitle: stored.jobTitle || jobTitle,
                 payPeriod: stored.payPeriod || payPeriod,
               };

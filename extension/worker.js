@@ -33,8 +33,13 @@ async function updateTimesheets(message) {
     await storage.set({ timesheets });
     return null;
   }
+  // A first-week job can still contribute to the current pay period.
+  // Never extend the cache for an unknown label or a historical fortnight.
+  now.setDate(now.getDate() - 7);
+  const previousSunday = JobXHistory.calendarKey(now);
+  const cutoff = message.confirmedStart === previousSunday ? previousSunday : start;
   for (const id of Object.keys(timesheets)) {
-    if (id !== tsId && isPastWeek(timesheets[id], start)) delete timesheets[id];
+    if (id !== tsId && isPastWeek(timesheets[id], cutoff)) delete timesheets[id];
   }
   put(timesheets, tsId, { tsId, jobTitle, payPeriod, lastUpdated, entries, byDay });
   await storage.set({ timesheets });

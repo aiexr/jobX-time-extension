@@ -55,7 +55,7 @@ const sun = 'Sunday, March 9, 2025';
 const sat = 'Saturday, March 22, 2025';
 const row = (date, duration, times = '9:00 AM 10:00 AM') => `${date} ${times} ${duration} Edit Delete`;
 
-function sheet(ext, id, title, rows, status = '', wages = []) {
+function sheet(ext, id, title, rows, status = '', wages = [], period = 'March 9 – March 22') {
   const page = channel();
   const labels = Object.entries({ 'Hire Title': title }).map(([textContent, value]) => ({
     textContent, parentElement: { querySelector: () => ({ textContent: value }) },
@@ -64,7 +64,7 @@ function sheet(ext, id, title, rows, status = '', wages = []) {
     body: { innerText: status },
     querySelectorAll: selector => selector === 'label' ? labels : rows.map(innerText => ({ innerText })),
     querySelector(selector) {
-      if (selector === '#pp-tab h3') return { textContent: 'March 9 – March 22' };
+      if (selector === '#pp-tab h3') return { textContent: period };
       if (selector === '#currHireTable') return {
         querySelectorAll: () => wages.map(([job, rate]) => ({
           querySelector: name => ({ textContent: name.startsWith('th') ? job : rate }),
@@ -427,6 +427,39 @@ test('combined Sunday–Saturday fortnight: same-day grouped shifts, both job ba
   assert.match(get('legend').innerHTML, /Library Assistant .*3h.*Desk .*3h/);
   assert.equal(get('summary').textContent, '6h total · 2 days worked · avg 3h/day · est $105.00');
   assert.equal(get('saved-total').textContent, 'No saved hours');
+});
+
+test('week-two popup keeps the first week of the displayed fortnight and excludes the next period', async () => {
+  const ext = extension();
+  const period = 'March 2 – March 15';
+  await sheet(ext, 'future', 'Tutor', [row('Sunday, March 16, 2025', '6 hrs')], '', [], 'March 16 – March 29');
+  await sheet(ext, 'old', 'Tutor', [row('Saturday, March 1, 2025', '5 hrs')], '', [], 'February 16 – March 1');
+  await sheet(ext, 'first', 'Lab', [row('Saturday, March 8, 2025', '2 hrs')], '', [], period);
+  assert.equal(ext.data.timesheets.old, undefined);
+  const current = await sheet(ext, 'second', 'Desk', [row(sun, '1 hr')], '', [], period);
+  const { get } = await popup(ext, current);
+  assert.match(get('summary').textContent, /^3h total/);
+  assert.match(get('chart').children[7].innerHTML, />2h</);
+  assert.match(get('chart').children[15].innerHTML, />1h</);
+  assert.doesNotMatch(get('legend').innerHTML, /Tutor/);
+  assert.equal(current.window.startKey, '2025-03-02');
+  assert.equal(current.window.days.at(-1).key, '2025-03-15');
+  const blank = await sheet(ext, 'second', 'Desk', [], '', [], '');
+  assert.deepEqual(blank.window, current.window);
+  assert.equal(ext.data.historySettings, undefined);
+});
+
+test('pay-period bounds use local calendar days and ignore unrelated or incomplete headings', async () => {
+  const ext = extension();
+  const rows = [row('Wednesday, January 7, 2026', '45 mins')];
+  const open = period => sheet(ext, 'one', 'Lab', rows, '', [], period);
+  const current = await open('December 28, 2025 – January 10, 2026');
+  assert.equal(current.window.startKey, '2025-12-28');
+  assert.equal(current.window.days.at(-1).key, '2026-01-10');
+  assert.ok(current.window.days.every(day => day.date === day.key));
+  for (const label of ['', 'December 28 – January 9', 'December 28, 2024 – January 10, 2025', 'March 2 – March 15']) {
+    assert.equal((await open(label)).window.startKey, '2026-01-04');
+  }
 });
 
 test('three twenty-minute jobs make a full hour without rounding each bar first', async () => {
