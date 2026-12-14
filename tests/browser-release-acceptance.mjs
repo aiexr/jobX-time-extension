@@ -277,7 +277,11 @@ try {
   await popup.locator('#payday-tab').click();
   const period = popup.locator('#payday-period');
   await period.selectOption('2025-03-09');
+  const coverage = popup.locator('#payday-coverage');
+  assert.equal(await coverage.isVisible(), true);
+  assert.match(await coverage.textContent(), /Saved shifts only.*doesn’t verify the employer’s pay period.*Match these dates to your stub/);
   const gross = popup.locator('#payday-gross');
+  assert.match(await gross.getAttribute('aria-describedby'), /\bpayday-coverage\b/);
   const confirmed = popup.locator('#payday-confirm');
   const result = popup.locator('#payday-result');
   const hourly = popup.locator('#payday-rows input');
