@@ -131,6 +131,7 @@ async function popup(ext, response) {
     Blob, URL, TextEncoder, TextDecoder, setTimeout: callback => callback(),
   });
   vm.runInContext(source('history.js'), context);
+  vm.runInContext(source('payday.js'), context);
   await vm.runInContext(source('popup.js'), context);
   return { get: document.getElementById, document, downloads };
 }
@@ -923,4 +924,129 @@ test('release acceptance: automatic capture starts off and restore previews a co
   await choose();
   assert.match(get('restore-status').textContent, /Sheets to add: 0 · Local matches kept: 2/);
   assert.equal(confirm.disabled, true, 'repeat restore is a no-op');
+});
+
+async function payday(ext) {
+  const { get, downloads } = await popup(ext, null);
+  get('payday-tab').events.click();
+  await new Promise(resolve => setImmediate(resolve));
+  const field = name => get('payday-' + name);
+  const select = (name, value) => {
+    field(name).value = value;
+    field(name).events.change();
+  };
+  const enter = (input, value) => {
+    input.value = value;
+    input.events.input();
+  };
+  const check = () => {
+    field('confirm').checked = true;
+    field('confirm').events.change();
+  };
+  return { get, field, downloads, select, enter, check, result: () => field('result').textContent };
+}
+
+test('Payday uses saved shifts across New Year, resets on period or job change and rounds the whole period once', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  const day = 'Sunday, December 29, 2024';
+  await popup(ext, await sheet(ext, 'desk', 'Desk', [
+    row('Saturday, December 28, 2024', '1 hr'), row(day, '1 min'), row('Saturday, January 11, 2025', '1 min'),
+    row('Sunday, January 12, 2025', '15 mins'),
+  ]));
+  await popup(ext, await sheet(ext, 'second', 'Desk', [row(day, '1 min')]));
+  await popup(ext, await sheet(ext, 'lab', 'Lab', [row('Wednesday, January 1, 2025', '30 mins')]));
+  await sheet(ext, 'rates', '', [], '', [['Desk', '$10.00'], ['Lab', '$12.13']]);
+  const before = structuredClone(ext.data);
+  const { field, get, select, enter, check, result } = await payday(ext);
+  assert.equal(field('check').hidden, true);
+  assert.ok(field('period').children.some(item => item.textContent === '2024-12-29 – 2025-01-11'));
+  select('period', '2024-12-29');
+  assert.equal(field('estimate').textContent, 'Estimated gross $6.40 · 32m');
+  assert.equal(field('rows').children.length, 2);
+  for (const invalid of ['-6.40', '6.401', '6,40', '6e0', 'NaN', '99999999999', '0x10']) {
+    enter(field('gross'), invalid);
+    assert.match(result(), /Use dollars/);
+  }
+  enter(field('gross'), '6.4');
+  assert.match(result(), /Confirm/);
+  check();
+  assert.match(result(), /matches/);
+  enter(field('gross'), '6.39');
+  assert.equal(result(), 'Gross is $0.01 below the estimate.');
+  enter(field('gross'), '6.41');
+  assert.equal(result(), 'Gross is $0.01 above the estimate.');
+  select('job', field('job').children.find(item => item.textContent.includes('Desk')).value);
+  assert.equal(field('estimate').textContent, 'Estimated gross $0.33 · 2m');
+  assert.equal(field('gross').value, '');
+  assert.equal(field('confirm').checked, false);
+  enter(field('gross'), '0');
+  check();
+  assert.match(result(), /0\.33 below/);
+  select('period', '2025-01-12');
+  assert.equal(field('estimate').textContent, 'Estimated gross $2.50 · 15m');
+  assert.equal(field('gross').value, '');
+  assert.equal(result(), '');
+  enter(field('gross'), '2.50');
+  get('history-tab').events.click();
+  assert.equal(field('gross').value, '');
+  assert.deepEqual(ext.data, before);
+});
+
+test('Payday lists unpriced shifts, rejects invalid rates and keeps gross out of data and CSV', async () => {
+  const ext = extension();
+  const empty = await payday(ext);
+  assert.match(empty.field('notice').textContent, /Save a timesheet/);
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  await popup(ext, await sheet(ext, 'desk', 'Desk', [row(sun, '1 hr')]));
+  await popup(ext, await sheet(ext, 'lab', '=Lab', [row(sat, '30 mins'), row(sat, '30 mins')]));
+  await sheet(ext, 'rates', '', [], '', [['Desk', '$16.50']]);
+  const before = structuredClone(ext.data);
+  const { field, select, enter, check, result, downloads } = await payday(ext);
+  select('period', '2025-03-09');
+  assert.match(field('estimate').textContent, /^1h without a rate · est \$16.50 for 1h$/);
+  const group = field('rows').children.find(item => item.children[0].textContent.includes('=Lab'));
+  const rate = group.children[0].children[0];
+  const details = group.children[1];
+  assert.equal(details.open, true);
+  assert.equal(details.children[1].children.length, 2);
+  assert.match(details.children[1].children[0].textContent, /2025-03-22 .*9:00am–10:00am .*30m/);
+  enter(field('gross'), '327.31');
+  for (const value of ['', '-1', '0.000', '1e2', '1000000']) {
+    enter(rate, value);
+    check();
+    assert.equal(field('confirm').disabled, true);
+    assert.match(result(), /valid hourly rate/);
+  }
+  enter(rate, '0.00');
+  check();
+  assert.match(result(), /310\.81 above/);
+  enter(rate, '17.25');
+  assert.match(result(), /Confirm/);
+  check();
+  assert.match(result(), /293\.56 above/);
+  field('export').events.click();
+  assert.equal(downloads.length, 1);
+  const csv = await downloads[0].file.text();
+  assert.equal(csv.trim().split('\r\n').length, 4);
+  assert.match(csv, /"'=Lab","9:00am","10:00am","30","17.25"/);
+  assert.doesNotMatch(csv, /327\.31|293\.56|north\.campus/);
+  assert.deepEqual(ext.data, before);
+});
+
+test('Payday does not infer rates between same-title hires, even if just one job is selected', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  const a = await sheet(ext, 'a', 'Desk', [row(sun, '1 hr')]);
+  a.observation.hireId = 'A';
+  await popup(ext, a);
+  const b = await sheet(ext, 'b', 'DESK', [row(sun, '1 hr')]);
+  b.observation.hireId = 'B';
+  await popup(ext, b);
+  await sheet(ext, 'rates', '', [], '', [['Desk', '$16.50']]);
+  const { field, select } = await payday(ext);
+  select('period', '2025-03-09');
+  assert.equal(field('estimate').textContent, '2h without a rate');
+  select('job', field('job').children[1].value);
+  assert.equal(field('estimate').textContent, '1h without a rate');
 });

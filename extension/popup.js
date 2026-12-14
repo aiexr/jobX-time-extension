@@ -4,6 +4,7 @@ const statusEl = document.getElementById('status');
 
 const H = JobXHistory;
 const storage = chrome.storage.local;
+const payday = initPayday(H, storage, formatHours, formatCurrency, downloadFile);
 const grid = document.getElementById('heatmap');
 const previousWeek = document.getElementById('previous-week');
 const nextWeek = document.getElementById('next-week');
@@ -43,13 +44,15 @@ function historyStatus(message, error = false) {
 }
 
 function showView(view) {
-  for (const name of ['period', 'history']) {
+  for (const name of ['period', 'history', 'payday']) {
     document.getElementById(`${name}-view`).hidden = name !== view;
     const tab = document.getElementById(`${name}-tab`);
     tab.classList.toggle('selected', name === view);
     if (name === view) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
+  if (view === 'payday') payday.open();
+  else payday.close();
   if (view === 'history') activeDay?.scrollIntoView({ block: 'nearest' });
   else if (selection) resetRestore();
 }
@@ -386,6 +389,7 @@ async function confirmRestore() {
 }
 
 function initHistory() {
+  document.getElementById('payday-tab').addEventListener('click', () => showView('payday'));
   document.getElementById('period-tab').addEventListener('click', () => showView('period'));
   document.getElementById('history-tab').addEventListener('click', () => showView('history'));
   document.getElementById('older-days').addEventListener('click', () => { historyOffset++; selectedDay = ''; renderHistoryGrid(); });

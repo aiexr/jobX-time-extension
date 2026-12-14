@@ -69,7 +69,7 @@ try {
       const body = '<!doctype html><title>Synthetic wages</title><table id="currHireTable"><tbody>' + rows + '</tbody></table>';
       await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body });
     } else {
-      if (req.isNavigationRequest()) unexpected.push(req.url());
+      unexpected.push(req.url());
       await route.abort('blockedbyclient');
     }
   });
@@ -269,8 +269,52 @@ try {
     if (expectedWage === null) assert.match(firstWeek, /rate missing$/);
     if (mode === 'zero') assert.match(firstWeek, /est \$0\.00$/);
   }
+  // Payday reads the two retained history sheets, not the rolling chart.
+  // The dashboard conflict above leaves the three saved hours unpriced.
+  await popup.bringToFront();
+  const baseline = await storage();
+  await popup.setViewportSize({ width: 520, height: 600 });
+  await popup.locator('#payday-tab').click();
+  const period = popup.locator('#payday-period');
+  await period.selectOption('2025-03-09');
+  const gross = popup.locator('#payday-gross');
+  const confirmed = popup.locator('#payday-confirm');
+  const result = popup.locator('#payday-result');
+  const hourly = popup.locator('#payday-rows input');
+  assert.equal(await hourly.inputValue(), '');
+  assert.equal(await popup.locator('#payday-rows li:visible').count(), 2);
+  assert.equal(await confirmed.isDisabled(), true);
+  assert.equal(await popup.locator('#payday-estimate').textContent(), '3h without a rate');
+  await gross.fill('52.52');
+  await hourly.fill('17.51');
+  assert.match(await result.textContent(), /Confirm/);
+  await confirmed.check();
+  assert.equal(await result.textContent(), 'Gross is $0.01 below the estimate.');
+  assert.equal(await popup.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await hourly.fill('17.5');
+  assert.equal(await confirmed.isChecked(), false);
+  await confirmed.check();
+  assert.equal(await result.textContent(), 'Gross is $0.02 above the estimate.');
+  const [download] = await Promise.all([
+    popup.waitForEvent('download'), popup.locator('#payday-export').click(),
+  ]);
+  const csv = await readFile(await download.path(), 'utf8');
+  assert.match(csv, /"Synthetic Desk".*"17.50"/);
+  assert.doesNotMatch(csv, /52\.52|fixture-local|fixture-new/);
+  assert.deepEqual(await storage(), baseline);
+  await period.selectOption('2025-03-02');
+  assert.equal(await gross.inputValue(), '');
+  assert.equal(await hourly.inputValue(), '');
+  await hourly.fill('17.51');
+  await gross.fill('52.53');
+  await confirmed.check();
+  assert.match(await result.textContent(), /matches/);
+  await popup.evaluate(() => chrome.storage.local.set({ wagesByJob: {} }));
+  await popup.locator('#payday-check').waitFor({ state: 'hidden' });
+  assert.equal(await gross.inputValue(), '');
+  assert.equal(await result.textContent(), '');
   assert.deepEqual(unexpected, []);
-  console.log(`PASS ${pin}: unpacked MV3 worker and content script, automatic opt-in, conflict preview/cancel/restore, partial pay estimates and dashboard refresh, local fixtures only.`);
+  console.log(`PASS ${pin}: unpacked MV3 worker and content script, automatic opt-in, conflict preview/cancel/restore, partial pay estimates, dashboard refresh and private Payday comparison, local fixtures only.`);
 } finally {
   try { if (browser) await browser.close(); }
   finally { await rm(work, { recursive: true, force: true }); }

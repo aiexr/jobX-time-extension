@@ -12,6 +12,7 @@
       <nav class="tabs" aria-label="Views">
         <button type="button" id="period-tab" class="selected" aria-controls="period-view" aria-current="page">Pay period</button>
         <button type="button" id="history-tab" aria-controls="history-view">History</button>
+        <button type="button" id="payday-tab" aria-controls="payday-view">Payday</button>
       </nav>
     </header>
     <main>
@@ -82,6 +83,30 @@
           <button type="button" id="restore-cancel" hidden>Cancel</button>
         </details>
       </section>
+      <section id="payday-view" hidden aria-label="Check gross pay">
+        <div class="controls">
+          <label for="payday-period">Dates on pay stub</label>
+          <select id="payday-period" disabled></select>
+        </div>
+        <div class="controls">
+          <label for="payday-job">Job</label>
+          <select id="payday-job" disabled></select>
+        </div>
+        <p id="payday-notice" role="status"></p>
+        <div id="payday-check" hidden>
+          <div class="history-summary" id="payday-estimate"></div>
+          <p>Check each rate. Dashboard rates can change. Edits last only for this check.</p>
+          <div id="payday-rows"></div>
+          <div class="controls">
+            <label for="payday-gross">Pay stub gross ($)</label>
+            <input id="payday-gross" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="payday-privacy" />
+          </div>
+          <label><input id="payday-confirm" type="checkbox" /> These shifts and rates cover the same work as the gross amount.</label>
+          <div id="payday-result" role="status"></div>
+          <p id="payday-privacy">Hours × rates only. The extension doesn’t save or export your gross amount.</p>
+          <button type="button" id="payday-export">Export shifts and rates (CSV)</button>
+        </div>
+      </section>
     </main>
     <footer role="status"><div id="history-status" class="status"></div><div id="status" class="status"></div></footer>
     <div class="support">
@@ -90,6 +115,7 @@
       </a>
     </div>
     <script src="history.js"></script>
+    <script src="payday.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

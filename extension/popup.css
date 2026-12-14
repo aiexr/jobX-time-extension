@@ -57,3 +57,19 @@ h1{font-size:15px;letter-spacing:-.03em;margin:0}
   #history-view{overflow-wrap:anywhere}
   #history-options button,#restore-file{width:100%;margin-block:4px}
 }
+
+#payday-view{padding:8px 16px 14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#payday-view p{color:var(--muted);font-size:12px;margin:6px 0}
+#payday-view select{flex:1}
+#payday-view input[type=text]{min-width:0;width:9em;font:inherit;padding:4px 7px;border:1px solid var(--line);border-radius:5px}
+#payday-estimate,#payday-result{font-weight:650}
+#payday-result{margin-top:8px;color:var(--blue)}
+#payday-rows{max-height:185px;overflow:auto;background:white;border:1px solid var(--line);border-radius:6px;padding:0 10px}
+#payday-rows section{padding:7px 0}
+#payday-rows section+section{border-top:1px solid var(--line)}
+#payday-rows label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:650}
+#payday-rows input[type=text]{flex:none}
+#payday-rows summary{cursor:pointer;color:var(--blue);font-size:12px;padding:3px 0}
+#payday-rows ul{padding:0;list-style:none;font-size:12px;margin:3px 0}
+#payday-view input[aria-invalid=true]{border-color:#b34a30}
+@media(max-width:360px){.masthead,.tabs,#payday-rows label{flex-wrap:wrap}#payday-view .controls{display:flex;flex-wrap:wrap}}

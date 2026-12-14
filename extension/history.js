@@ -113,6 +113,7 @@
   function summarizeSheets(sheets) {
     const days = new Map();
     const jobs = new Map();
+    const shifts = [];
     const seen = new Set();
     // Newest sheet wins if the same shift is also listed on a related sheet.
     for (const record of sheets) {
@@ -120,9 +121,13 @@
       const hire = record.hireId || '';
       const job = JSON.stringify([host, jobKey(record.jobTitle), hire]);
       for (const shift of record.shifts) {
-        const id = `${job}|${shift.dateKey}|${clockKey(shift)}`;
+        const clock = clockKey(shift);
+        const id = `${job}|${shift.dateKey}|${clock}`;
         if (seen.has(id)) continue;
         seen.add(id);
+        // Payday must use exactly the shifts counted by History, including
+        // repeated rows, overlapping sheets and corrections.
+        shifts.push({ job, day: shift.dateKey, minutes: shift.minutes, clock });
         if (!jobs.has(job)) jobs.set(job, { title: record.jobTitle, host, hire });
         const day = days.get(shift.dateKey) || { minutes: 0, jobs: new Map() };
         day.minutes += shift.minutes;
@@ -130,7 +135,7 @@
         days.set(shift.dateKey, day);
       }
     }
-    return { days, jobs, shiftCount: seen.size };
+    return { days, jobs, shifts, shiftCount: seen.size };
   }
 
   function calendarKey(date) {
@@ -175,6 +180,17 @@
     let text = String(value);
     if (/^[\s\p{Cc}\p{Cf}]*[=+@\-＝＋＠－]/u.test(text) || /^[\t\r\n]/.test(text)) text = "'" + text;
     return `"${text.replace(/"/g, '""')}"`;
+  }
+
+  function paydayCSV(rows, jobs, rates) {
+    const lines = ['Date,Job,Start,End,Minutes,Hourly rate (USD)'];
+    for (const { day, job, clock, minutes } of rows) {
+      const [start, end] = clock.split('|');
+      const cents = rates.get(job);
+      const wage = cents == null ? '' : (cents / 100).toFixed(2);
+      lines.push([day, jobs.get(job).title, start, end, minutes, wage].map(csvCell).join(','));
+    }
+    return lines.join('\r\n') + '\r\n';
   }
 
   function toCSV({ days, jobs }) {
@@ -420,7 +436,7 @@
   root.JobXHistory = {
     PREFIX, SETTINGS, RETENTION, WEEKLY_GOAL, MAX_OBSERVATIONS, MAX_SHIFTS, MAX_BACKUP_BYTES,
     validGoalMinutes, saveWeeklyGoal,
-    localDay, calendarKey, weekStart, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV, toWeeklyCSV,
+    localDay, calendarKey, weekStart, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV, toWeeklyCSV, paydayCSV,
     backupJSON, previewRestore, restore, capture, configure, enqueueWrite,
   };
   if (typeof module !== 'undefined') module.exports = root.JobXHistory;

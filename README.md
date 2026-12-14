@@ -35,6 +35,16 @@ A complete sheet replaces the saved copy for that campus and timesheet ID. Blank
 
 When sheets overlap, the extension keeps the newest copy of each shift. It compares campus, job title, hire ID when available, date, clock times and the order of repeated rows. Without a hire ID it can't tell same-title jobs on one campus apart. If you change a shift's times, save each affected sheet again to avoid counting both versions.
 
+## Check a pay stub
+
+Open **Payday** and choose the two weeks printed on your stub. You’ll see possible Sunday starts because History saves shift dates, not pay periods. Pick one job or keep all jobs. Payday uses saved History, not the rolling chart or History filters.
+
+Expand a job to review its shifts. Check the hourly rates against what applied then. Dashboard rates can change, and a missing or ambiguous rate needs your input. Enter the gross amount, not take-home pay, and confirm the shifts and rates cover the same work. The difference appears only when every shift has a rate.
+
+This is a straight hours × rate estimate. The total rounds once to the nearest cent, so rounded job estimates can differ by a cent when added. A difference doesn’t identify which shift caused it.
+
+Gross and rate edits stay in the open check. Changing dates, jobs or tabs clears them, as does a history or rate refresh. **Export shifts and rates (CSV)** downloads dates, jobs, clock times, minutes and rates (including your edits), but not your gross amount or IDs. Keep this file private.
+
 ## Export or restore
 
 **Keep downloaded files private.** The JSON backup is unencrypted and includes campus, timesheet and hire IDs, job titles, dates, clock times and minutes.
