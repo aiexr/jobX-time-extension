@@ -6,6 +6,7 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
   const scope = el('job');
   const gross = el('gross');
   const confirm = el('confirm');
+  const reviewed = el('reviewed');
   const output = el('result');
   const notice = el('notice');
   const exportButton = el('export');
@@ -31,9 +32,30 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
 
   const money = amount => formatCurrency(amount / 100);
 
+  function updateSelection() {
+    for (const entry of inputs.values()) {
+      entry.duration = 0;
+      entry.count = 0;
+    }
+    for (const row of rows) {
+      if (!row.included) continue;
+      const entry = inputs.get(row.job);
+      entry.duration += row.minutes;
+      entry.count++;
+    }
+    reviewed.checked = confirm.checked = false;
+    compare();
+  }
+
   function compare() {
     let minutes = 0, missing = 0, centMinutes = 0;
     for (const [job, { input, summary, duration, count }] of inputs) {
+      input.disabled = count === 0;
+      if (!count) {
+        input.setAttribute('aria-invalid', 'false');
+        summary.textContent = 'No shifts selected';
+        continue;
+      }
       const rate = cents(input.value, 6);
       rates.set(job, rate);
       minutes += duration;
@@ -50,11 +72,18 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
     el('estimate').textContent = missing
       ? hours(missing) + ' without a rate' + (minutes > missing ? ' · est ' + money(estimate) + ' for ' + hours(minutes - missing) : '')
       : 'Estimated gross ' + money(estimate) + ' · ' + hours(minutes);
-    confirm.disabled = missing > 0;
-    if (missing) confirm.checked = false;
+    const pending = !el('review').hidden && !reviewed.checked;
+    reviewed.disabled = !minutes;
+    if (!minutes) el('estimate').textContent = 'No shifts selected';
+    else if (pending) el('estimate').textContent = 'Review · ' + el('estimate').textContent;
+    exportButton.disabled = !minutes || pending;
+    confirm.disabled = exportButton.disabled || missing > 0;
+    if (confirm.disabled) confirm.checked = false;
     const actual = cents(gross.value, 10);
     gross.setAttribute('aria-invalid', String(actual === null && !!gross.value.trim()));
-    if (missing) output.textContent = 'Enter a valid hourly rate for each job to compare.';
+    if (!minutes) output.textContent = 'Select at least one shift.';
+    else if (pending) output.textContent = 'Review overlapping shifts before comparing or exporting.';
+    else if (missing) output.textContent = 'Enter a valid hourly rate for each job to compare.';
     else if (!gross.value.trim()) output.textContent = '';
     else if (actual === null) output.textContent = 'Use dollars and cents, like 126.75.';
     else if (!confirm.checked) output.textContent = 'Confirm the shifts and rates before comparing.';
@@ -67,7 +96,9 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
 
   function reset() {
     gross.value = '';
-    confirm.checked = false;
+    reviewed.checked = confirm.checked = false;
+    el('overlap').hidden = el('review').hidden = true;
+    exportButton.disabled = true;
     output.textContent = '';
     el('check').hidden = true;
     el('rows').replaceChildren();
@@ -82,8 +113,8 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
     const start = period.value;
     if (!start) return;
     const end = offset(start, 13);
-    rows = saved.shifts.filter(s => s.day >= start && s.day <= end && (!scope.value || s.job === scope.value))
-      .sort((a, b) => a.day.localeCompare(b.day));
+    rows = history.paydayRows(saved.shifts.filter(s =>
+      s.day >= start && s.day <= end && (!scope.value || s.job === scope.value)));
     if (!rows.length) {
       notice.textContent = 'No saved shifts for this job and period.';
       return;
@@ -94,7 +125,8 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
       const key = history.jobKey(title);
       titles.set(key, (titles.get(key) || 0) + 1);
     }
-    for (const { job, day, clock, minutes } of rows) {
+    for (const row of rows) {
+      const { job, day, clock, minutes, sheet } = row;
       if (!inputs.has(job)) {
         const { title } = saved.jobs.get(job);
         const key = history.jobKey(title);
@@ -120,18 +152,33 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
         details.append(summary, list);
         group.append(label, details);
         el('rows').append(group);
-        inputs.set(job, { input, summary, list, duration: 0, count: 0 });
+        inputs.set(job, { input, summary, list, details });
       }
       const entry = inputs.get(job);
-      entry.duration += minutes;
-      entry.count++;
       const item = document.createElement('li');
-      const [from, to] = clock.split('|');
-      item.textContent = day + ' · ' + (to ? from + '–' + to + ' · ' : '') + formatHours(minutes / 60);
+      const [from, to, occurrence] = clock.split('|');
+      const text = day + ' · ' + (to ? from + '–' + to + ' · ' : '') + formatHours(minutes / 60) +
+        ' · Sheet ' + sheet + (Number(occurrence) > 1 ? ' · row ' + occurrence + ' at this time' : '') +
+        (row.copy ? ' · other copy' : '');
+      if (row.overlap) {
+        el('overlap').hidden = el('review').hidden = false;
+        entry.details.open = true;
+        const label = document.createElement('label');
+        const include = document.createElement('input');
+        include.type = 'checkbox';
+        include.checked = row.included;
+        include.setAttribute('aria-label', 'Include ' + jobName(job) + ' · ' + text);
+        include.addEventListener('change', () => {
+          row.included = include.checked;
+          updateSelection();
+        });
+        label.append(include, text);
+        item.append(label);
+      } else item.textContent = text;
       entry.list.append(item);
     }
     el('check').hidden = false;
-    compare();
+    updateSelection();
   }
 
   function jobName(job) {
@@ -178,9 +225,10 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
   scope.addEventListener('change', select);
   gross.addEventListener('input', compare);
   confirm.addEventListener('change', compare);
+  reviewed.addEventListener('change', compare);
   exportButton.addEventListener('click', () => {
-    if (!rows.length) return;
-    const csv = history.paydayCSV(rows, saved.jobs, rates);
+    if (exportButton.disabled || !rows.length) return;
+    const csv = history.paydayCSV(rows.filter(row => row.included), saved.jobs, rates);
     downloadFile(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'jobx-shifts-' + period.value + '.csv');
   });
   // An automatically captured correction must not leave a stale match open.

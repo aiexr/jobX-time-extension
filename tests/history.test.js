@@ -455,3 +455,33 @@ test('only a new capture at capacity records retention loss, scoped to this hist
   assert.equal(summary().sheetCount, 0);
   assert.equal(s.data[H.RETENTION], undefined);
 });
+
+test('Payday detects nested and overnight overlaps but not shifts touching at a boundary', () => {
+  const row = (date, clock) => ({ day: '2025-03-' + date, job: 'a', clock, sources: [{ sheet: 'a', minutes: 15 }] });
+  const result = H.paydayRows([
+    row('09', '11:59am|12:00pm|1'), row('09', '12:00pm|1:00pm|1'),
+    row('08', '11:00pm|3:00am|1'), row('09', '12:05am|12:10am|1'),
+    row('09', '1:05am|1:10am|1'), row('09', '3:00am|4:00am|1'),
+  ]);
+  assert.deepEqual(result.map(r => r.overlap), [true, true, true, false, false, false]);
+  assert.equal(result.every(r => r.included && r.minutes === 15), true);
+});
+
+test('Payday keeps separate campuses, jobs, hires and repeated rows, including when all clocks match', async () => {
+  const s = storage();
+  await H.configure(s, 'enable');
+  const first = backupSheet('shared');
+  for (const snapshot of [first, { ...first, host: 'south.campus' },
+    { ...first, tsId: 'other', hireId: 'B' }, { ...first, tsId: 'unknown', hireId: '' },
+    { ...first, tsId: 'desk', jobTitle: 'Desk', shifts: [
+      ...first.shifts, shift('9:00am|10:00am|2', backupDay, 60),
+    ] }]) {
+    await H.capture(s, { ...snapshot, complete: true });
+  }
+  const data = await saved(s);
+  const rows = H.paydayRows(data.shifts);
+  assert.equal(data.jobs.size, 5);
+  assert.equal(rows.length, 6);
+  assert.ok(rows.every(row => row.overlap && row.included));
+  assert.equal(rows.reduce((n, row) => n + row.minutes, 0), data.days.get(backupDay).minutes);
+});

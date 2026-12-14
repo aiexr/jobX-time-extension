@@ -114,20 +114,25 @@
     const days = new Map();
     const jobs = new Map();
     const shifts = [];
-    const seen = new Set();
+    const seen = new Map();
     // Newest sheet wins if the same shift is also listed on a related sheet.
     for (const record of sheets) {
       const host = record.sheet.split('|', 1)[0].toLowerCase();
+      const sheet = record.sheet.slice(host.length + 1);
       const hire = record.hireId || '';
       const job = JSON.stringify([host, jobKey(record.jobTitle), hire]);
       for (const shift of record.shifts) {
         const clock = clockKey(shift);
         const id = `${job}|${shift.dateKey}|${clock}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        // Payday must use exactly the shifts counted by History, including
-        // repeated rows, overlapping sheets and corrections.
-        shifts.push({ job, day: shift.dateKey, minutes: shift.minutes, clock });
+        // Keep other copies available to Payday without changing History totals.
+        const source = { sheet, minutes: shift.minutes };
+        if (seen.has(id)) {
+          seen.get(id).sources.push(source);
+          continue;
+        }
+        const row = { job, day: shift.dateKey, minutes: shift.minutes, clock, sources: [source] };
+        seen.set(id, row);
+        shifts.push(row);
         if (!jobs.has(job)) jobs.set(job, { title: record.jobTitle, host, hire });
         const day = days.get(shift.dateKey) || { minutes: 0, jobs: new Map() };
         day.minutes += shift.minutes;
@@ -180,6 +185,39 @@
     let text = String(value);
     if (/^[\s\p{Cc}\p{Cf}]*[=+@\-＝＋＠－]/u.test(text) || /^[\t\r\n]/.test(text)) text = "'" + text;
     return `"${text.replace(/"/g, '""')}"`;
+  }
+
+  function clockMinutes(time) {
+    const match = /^(1[0-2]|[1-9]):([0-5]\d)([ap])m$/.exec(time);
+    if (!match) return null;
+    return ((Number(match[1]) % 12) + (match[3] === 'p' ? 12 : 0)) * 60 + Number(match[2]);
+  }
+
+  // The selected dates and job are already scoped. Start with exactly what
+  // History counts; overlapping times alone never mean two shifts are one.
+  function paydayRows(shifts) {
+    const rows = [];
+    for (const { day, job, clock, sources } of shifts) {
+      const [from, to] = clock.split('|').map(clockMinutes);
+      // Use civil minutes, not the current device's time zone. Never
+      // recompute paid minutes from wall time (breaks, DST, corrections).
+      const midnight = Date.parse(day + 'T00:00:00Z') / 60000;
+      const known = from != null && to != null;
+      const start = midnight + (known ? from : 0);
+      const end = midnight + (known ? to + (to <= from ? 1440 : 0) : 1440);
+      sources.forEach(({ sheet, minutes }, index) => {
+        rows.push({ day, job, clock, sheet, minutes, start, end, included: index === 0,
+          overlap: sources.length > 1, copy: index > 0 });
+      });
+    }
+    rows.sort((a, b) => a.start - b.start || a.end - b.end);
+    // Carry the furthest-ending shift so nested intervals are caught too.
+    let furthest;
+    for (const row of rows) {
+      if (furthest && row.start < furthest.end) row.overlap = furthest.overlap = true;
+      if (!furthest || row.end > furthest.end) furthest = row;
+    }
+    return rows;
   }
 
   function paydayCSV(rows, jobs, rates) {
@@ -436,7 +474,7 @@
   root.JobXHistory = {
     PREFIX, SETTINGS, RETENTION, WEEKLY_GOAL, MAX_OBSERVATIONS, MAX_SHIFTS, MAX_BACKUP_BYTES,
     validGoalMinutes, saveWeeklyGoal,
-    localDay, calendarKey, weekStart, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV, toWeeklyCSV, paydayCSV,
+    localDay, calendarKey, weekStart, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV, toWeeklyCSV, paydayRows, paydayCSV,
     backupJSON, previewRestore, restore, capture, configure, enqueueWrite,
   };
   if (typeof module !== 'undefined') module.exports = root.JobXHistory;

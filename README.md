@@ -39,7 +39,9 @@ When sheets overlap, the extension keeps the newest copy of each shift. It compa
 
 Open **Payday** and choose the two weeks printed on your stub. You’ll see possible Sunday starts because History saves shift dates, not pay periods. Pick one job or keep all jobs. Payday uses saved History, not the rolling chart or History filters.
 
-Expand a job to review its shifts. Check the hourly rates against what applied then. Dashboard rates can change, and a missing or ambiguous rate needs your input. Enter the gross amount, not take-home pay, and confirm the shifts and rates cover the same work. The difference appears only when every shift has a rate.
+Expand a job to see the date, times and source sheet for each shift. If times overlap, review the highlighted rows. Matching copies start with just the newest checked. Different jobs, repeated rows and shifts with different times start checked separately. Uncheck any duplicates, then confirm your selection. This changes only the current estimate and CSV, not History.
+
+Check the hourly rates against what applied then. Dashboard rates can change, and a missing or ambiguous rate needs your input. Enter the gross amount, not take-home pay, and confirm the shifts and rates cover the same work. The difference appears only when every shift has a rate.
 
 This is a straight hours × rate estimate. The total rounds once to the nearest cent, so rounded job estimates can differ by a cent when added. A difference doesn’t identify which shift caused it.
 

@@ -73,3 +73,10 @@ h1{font-size:15px;letter-spacing:-.03em;margin:0}
 #payday-rows ul{padding:0;list-style:none;font-size:12px;margin:3px 0}
 #payday-view input[aria-invalid=true]{border-color:#b34a30}
 @media(max-width:360px){.masthead,.tabs,#payday-rows label{flex-wrap:wrap}#payday-view .controls{display:flex;flex-wrap:wrap}}
+
+#payday-view #payday-overlap{color:#843a20;font-weight:600}
+#payday-review{display:block;margin:6px 0}
+#payday-rows li{padding:3px 0}
+#payday-rows li label{background:#fff3da;border-radius:4px;padding:4px;justify-content:flex-start;flex-wrap:nowrap;font-weight:500;cursor:pointer}
+#payday-rows li input{margin:0;flex:none;accent-color:#147c75}
+#payday-rows li label:has(input:not(:checked)){color:var(--muted);background:var(--soft)}

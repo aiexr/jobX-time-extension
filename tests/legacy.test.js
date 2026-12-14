@@ -939,9 +939,9 @@ async function payday(ext) {
     input.value = value;
     input.events.input();
   };
-  const check = () => {
-    field('confirm').checked = true;
-    field('confirm').events.change();
+  const check = (input = field('confirm'), checked = true) => {
+    input.checked = checked;
+    input.events.change();
   };
   return { get, field, downloads, select, enter, check, result: () => field('result').textContent };
 }
@@ -962,6 +962,7 @@ test('Payday uses saved shifts across New Year, resets on period or job change a
   assert.equal(field('check').hidden, true);
   assert.ok(field('period').children.some(item => item.textContent === '2024-12-29 – 2025-01-11'));
   select('period', '2024-12-29');
+  check(field('reviewed'));
   assert.equal(field('estimate').textContent, 'Estimated gross $6.40 · 32m');
   assert.equal(field('rows').children.length, 2);
   for (const invalid of ['-6.40', '6.401', '6,40', '6e0', 'NaN', '99999999999', '0x10']) {
@@ -977,6 +978,8 @@ test('Payday uses saved shifts across New Year, resets on period or job change a
   enter(field('gross'), '6.41');
   assert.equal(result(), 'Gross is $0.01 above the estimate.');
   select('job', field('job').children.find(item => item.textContent.includes('Desk')).value);
+  assert.equal(field('reviewed').checked, false);
+  check(field('reviewed'));
   assert.equal(field('estimate').textContent, 'Estimated gross $0.33 · 2m');
   assert.equal(field('gross').value, '');
   assert.equal(field('confirm').checked, false);
@@ -1004,13 +1007,14 @@ test('Payday lists unpriced shifts, rejects invalid rates and keeps gross out of
   const before = structuredClone(ext.data);
   const { field, select, enter, check, result, downloads } = await payday(ext);
   select('period', '2025-03-09');
+  check(field('reviewed'));
   assert.match(field('estimate').textContent, /^1h without a rate · est \$16.50 for 1h$/);
   const group = field('rows').children.find(item => item.children[0].textContent.includes('=Lab'));
   const rate = group.children[0].children[0];
   const details = group.children[1];
   assert.equal(details.open, true);
   assert.equal(details.children[1].children.length, 2);
-  assert.match(details.children[1].children[0].textContent, /2025-03-22 .*9:00am–10:00am .*30m/);
+  assert.match(details.children[1].children[0].children[0].children[1], /2025-03-22 .*9:00am–10:00am .*30m .*Sheet lab/);
   enter(field('gross'), '327.31');
   for (const value of ['', '-1', '0.000', '1e2', '1000000']) {
     enter(rate, value);
@@ -1044,9 +1048,58 @@ test('Payday does not infer rates between same-title hires, even if just one job
   b.observation.hireId = 'B';
   await popup(ext, b);
   await sheet(ext, 'rates', '', [], '', [['Desk', '$16.50']]);
-  const { field, select } = await payday(ext);
+  const { field, select, check } = await payday(ext);
   select('period', '2025-03-09');
+  assert.equal(field('review').hidden, false);
+  check(field('reviewed'));
   assert.equal(field('estimate').textContent, '2h without a rate');
   select('job', field('job').children[1].value);
   assert.equal(field('estimate').textContent, '1h without a rate');
+});
+
+test('Payday compares only reviewed rows, can swap copies and never alters saved shifts', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  await popup(ext, await sheet(ext, 'original', 'Desk', [row(sun, '1 hr')]));
+  await popup(ext, await sheet(ext, 'correction', 'Desk', [row(sun, '45 mins')]));
+  await popup(ext, await sheet(ext, 'moved', 'Desk', [row(sun, '1 hr', '9:15 AM 10:15 AM')]));
+  await sheet(ext, 'rates', '', [], '', [['Desk', '$15.00']]);
+  const before = structuredClone(ext.data);
+  const { field, select, enter, check, result, downloads } = await payday(ext);
+  select('period', '2025-03-09');
+  const details = field('rows').children[0].children[1];
+  assert.equal(details.open, true);
+  const [current, previous, changed] = details.children[1].children.map(item => item.children[0].children[0]);
+  assert.match(current['aria-label'], /Desk .*2025-03-09 .*45m .*Sheet correction/);
+  assert.match(previous['aria-label'], /Sheet original .*other copy/);
+  assert.match(changed['aria-label'], /9:15am–10:15am .*Sheet moved/);
+  assert.deepEqual([current.checked, previous.checked, changed.checked], [true, false, true]);
+  assert.match(field('estimate').textContent, /^Review .*1h 45m/);
+  enter(field('gross'), '15.08');
+  assert.equal(field('confirm').disabled, true);
+  assert.equal(field('export').disabled, true);
+  field('export').events.click();
+  assert.equal(downloads.length, 0);
+  check(current, false);
+  check(changed, false);
+  assert.equal(field('reviewed').disabled, true);
+  assert.equal(field('estimate').textContent, 'No shifts selected');
+  check(previous);
+  check(field('reviewed'));
+  check();
+  assert.equal(result(), 'Gross is $0.08 above the estimate.');
+  field('export').events.click();
+  const csv = await downloads[0].file.text();
+  assert.equal(csv.trim().split('\r\n').length, 2);
+  assert.match(csv, /"Desk","9:00am","10:00am","60","15.00"/);
+  assert.doesNotMatch(csv, /15\.08|original|correction|moved|9:15am/);
+  check(changed);
+  assert.equal(field('confirm').checked, false);
+  assert.equal(field('reviewed').checked, false);
+  assert.equal(field('export').disabled, true);
+  assert.match(result(), /Review overlapping/);
+  select('period', '2025-03-09');
+  assert.match(field('estimate').textContent, /1h 45m/);
+  assert.equal(field('gross').value, '');
+  assert.deepEqual(ext.data, before);
 });

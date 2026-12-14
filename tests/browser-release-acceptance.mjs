@@ -317,8 +317,51 @@ try {
   await popup.locator('#payday-check').waitFor({ state: 'hidden' });
   assert.equal(await gross.inputValue(), '');
   assert.equal(await result.textContent(), '');
+  // Restore an older copy with different minutes, a moved shift and a
+  // separate employer at the same hour. Only the moved shift is omitted.
+  await popup.locator('#history-tab').click();
+  const moved = backup('fixture-moved', 60, '2025-03-09');
+  moved.shifts[0].id = '2025-03-09|9:15am|10:15am|1';
+  await restore.setInputFiles({ ...file, buffer: Buffer.from(JSON.stringify({
+    format: 'jobx-history', version: 1, snapshots: [
+      backup('fixture-copy', 45, '2025-03-09'), moved,
+      { ...backup('fixture-other', 60, '2025-03-09'), jobTitle: 'Tutor' },
+    ],
+  })) });
+  await expectStatus('Sheets to add: 3');
+  await popup.locator('#restore-confirm').click();
+  await expectStatus('Sheets added: 3');
+  const overlapBaseline = await storage();
+  await popup.locator('#payday-tab').click();
+  await period.selectOption('2025-03-09');
+  const selected = name => popup.getByRole('checkbox', { name });
+  const movedRow = selected(/Sheet fixture-moved/);
+  const reviewed = popup.locator('#payday-reviewed');
+  const exportButton = popup.locator('#payday-export');
+  assert.equal(await selected(/2025-03-09 .*Sheet fixture-local/).isChecked(), true);
+  assert.equal(await selected(/45m .*Sheet fixture-copy/).isChecked(), false);
+  assert.equal(await selected(/Tutor .*Sheet fixture-other/).isChecked(), true);
+  assert.equal(await movedRow.isChecked(), true);
+  assert.equal(await exportButton.isDisabled(), true);
+  await movedRow.uncheck();
+  for (const input of await popup.locator('#payday-rows input[type=text]').all()) await input.fill('15');
+  await gross.fill('60.01');
+  assert.equal(await confirmed.isDisabled(), true);
+  await reviewed.check();
+  await confirmed.check();
+  assert.equal(await result.textContent(), 'Gross is $0.01 above the estimate.');
+  const [selectedFile] = await Promise.all([popup.waitForEvent('download'), exportButton.click()]);
+  const selectedCSV = await readFile(await selectedFile.path(), 'utf8');
+  assert.equal(selectedCSV.trim().split('\r\n').length, 4);
+  assert.match(selectedCSV, /"Tutor"/);
+  assert.doesNotMatch(selectedCSV, /60\.01|fixture-|9:15am|"45"/);
+  await movedRow.check();
+  assert.equal(await reviewed.isChecked(), false);
+  assert.equal(await confirmed.isChecked(), false);
+  assert.equal(await exportButton.isDisabled(), true);
+  assert.deepEqual(await storage(), overlapBaseline);
   assert.deepEqual(unexpected, []);
-  console.log(`PASS ${pin}: unpacked MV3 worker and content script, automatic opt-in, conflict preview/cancel/restore, partial pay estimates, dashboard refresh and private Payday comparison, local fixtures only.`);
+  console.log(`PASS ${pin}: unpacked MV3 worker and content script, automatic opt-in, conflict preview/cancel/restore, partial pay estimates, dashboard refresh and private Payday overlap review, local fixtures only.`);
 } finally {
   try { if (browser) await browser.close(); }
   finally { await rm(work, { recursive: true, force: true }); }
