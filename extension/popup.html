@@ -61,6 +61,40 @@
             <div id="weekly-progress" hidden></div>
           </div>
         </div>
+        <details id="reconcile" class="management">
+          <summary>Review saved pay periods</summary>
+          <div id="check-notice" role="status"></div>
+          <div class="controls" id="check-picker" hidden>
+            <label for="check-period">Payday snapshot</label>
+            <select id="check-period"></select>
+          </div>
+          <section id="check-snapshot" hidden aria-label="Saved comparison">
+            <div class="history-summary" id="check-totals"></div>
+            <p id="check-gross"></p>
+            <p id="check-context"></p>
+            <div class="controls" id="check-scope" hidden>
+              <label for="check-job">Job to check</label>
+              <select id="check-job"></select>
+            </div>
+            <p id="check-caution"></p>
+            <section id="check-current" hidden aria-label="Current saved shifts">
+              <strong id="check-hours"></strong>
+              <p id="check-clocks"></p>
+              <div class="plan-fields">
+                <label>Stub hours <input id="check-stub" placeholder="7.5 or 7:30" autocomplete="off" aria-describedby="check-help" /></label>
+                <label>Breaks to exclude (min) <input id="check-breaks" inputmode="numeric" autocomplete="off" aria-describedby="check-help" /></label>
+              </div>
+              <p id="check-help">Optional, for this check only. Breaks apply to clock spans only. Saved hours stay unchanged.</p>
+              <div id="check-result" role="status"></div>
+              <strong>Current entries by shift date</strong>
+              <div id="check-days"></div>
+              <div id="check-entries" tabindex="-1">
+                <strong id="check-day"></strong>
+                <ul id="check-list"></ul>
+              </div>
+            </section>
+          </section>
+        </details>
         <details id="week-plan" class="management">
           <summary>Plan this week</summary>
           <strong id="plan-week"></strong>
@@ -139,6 +173,7 @@
     <script src="history.js"></script>
     <script src="comparisons.js"></script>
     <script src="payday.js"></script>
+    <script src="reconciliation.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

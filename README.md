@@ -53,6 +53,14 @@ To keep a comparison, choose **Save comparison** and confirm. This saves just th
 
 Open **Saved comparisons** to review or delete snapshots. They stay as you saved them, even when you change shifts or clear History. **Clear all comparisons** removes them without changing your hours. Comparisons aren’t in backups or CSVs. If you reach 104, delete one to make room.
 
+## Review a saved pay period
+
+In **History → Review saved pay periods**, choose a Payday snapshot. Compare the gross you entered with the estimate saved at the time, then compare the selected hours with the shifts History has now. Grid filters and current rates don't affect the review. A one-job snapshot has no job ID, so choose the job yourself. The original shift list and overlap choices can't be recovered from totals.
+
+Select a date to see the local shifts and source sheets. History counts overnight shifts on their start date and excludes older matching copies. Look for changed times, missing sheets and overlaps if totals differ. Equal totals don't prove the same shifts were used.
+
+Optionally enter **Stub hours** (7.50 or 7:30) and **Breaks to exclude** (whole minutes across the selected shifts). History stores clock times and shift durations, with no separate break field. A gap may reflect a break, a clock change or a correction. The check subtracts the breaks you enter only from summed clock spans, never from saved durations. Changing the selection, closing the review or refreshing the records clears these inputs. Neither input is saved or exported.
+
 ## Export or restore
 
 **Keep downloaded files private.** The JSON backup is unencrypted and includes campus, timesheet and hire IDs, job titles, dates, clock times and minutes.

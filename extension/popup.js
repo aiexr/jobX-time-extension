@@ -5,6 +5,7 @@ const statusEl = document.getElementById('status');
 const H = JobXHistory;
 const storage = chrome.storage.local;
 const payday = initPayday(H, storage, formatHours, formatCurrency, downloadFile);
+const reconciliation = initReconciliation(H, storage, formatHours, formatCurrency);
 const grid = document.getElementById('heatmap');
 const previousWeek = document.getElementById('previous-week');
 const nextWeek = document.getElementById('next-week');
@@ -61,6 +62,7 @@ function showView(view) {
   if (view === 'history') activeDay?.scrollIntoView({ block: 'nearest' });
   else {
     if (selection) resetRestore();
+    reconciliation.close();
     planner.open = false;
     resetPlan();
   }

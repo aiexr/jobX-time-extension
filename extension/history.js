@@ -214,6 +214,7 @@
       const end = midnight + (known ? to + (to <= from ? 1440 : 0) : 1440);
       sources.forEach(({ sheet, minutes }, index) => {
         rows.push({ day, job, clock, sheet, minutes, start, end, included: index === 0,
+          span: known && from !== to ? end - start : null,
           overlap: sources.length > 1, copy: index > 0 });
       });
     }

@@ -134,6 +134,7 @@ async function popup(ext, response) {
   vm.runInContext(source('history.js'), context);
   vm.runInContext(source('comparisons.js'), context);
   vm.runInContext(source('payday.js'), context);
+  vm.runInContext(source('reconciliation.js'), context);
   await vm.runInContext(source('popup.js'), context);
   return { get: document.getElementById, document, downloads };
 }
@@ -1315,4 +1316,195 @@ test('planner warns on prior Saturday overnight overlaps and dropped observation
   get('week-plan').events.toggle();
   assert.match(get('plan-week').textContent, /2025-03-09 .*1h saved$/);
   assert.match(get('plan-warning').textContent, /dropped.*overlap.*double counting/);
+});
+
+async function review(ext) {
+  const { get, document, downloads } = await popup(ext, null);
+  get('history-tab').events.click();
+  const panel = get('reconcile');
+  panel.open = true;
+  await panel.events.toggle();
+  const field = id => get('check-' + id);
+  const select = (id, value) => {
+    field(id).value = value;
+    field(id).events.change();
+  };
+  const enter = (id, value) => {
+    field(id).value = value;
+    field(id).events.input();
+  };
+  return { get, document, downloads, panel, field, select, enter };
+}
+
+test('History reconciles immutable Payday totals with current shifts, clock gaps and optional stub inputs', async () => {
+  const ext = extension();
+  await H.configure(ext.local, 'enable');
+  await popup(ext, await sheet(ext, 'before', 'Desk', [row('Saturday, March 8, 2025', '2 hrs', '11:00 PM 1:00 AM')]));
+  await popup(ext, await sheet(ext, 'old', 'Desk', [row(sun, '2 hrs', '12:30 AM 2:30 AM')]));
+  await popup(ext, await sheet(ext, 'new', 'Desk', [row(sun, '1 hr 30 mins', '12:30 AM 2:30 AM')]));
+  await popup(ext, await sheet(ext, 'last', 'Lab', [row(sat, '1 hr', '11:30 PM 12:30 AM')]));
+  await popup(ext, await sheet(ext, 'after', 'Lab', [row('Sunday, March 23, 2025', '1 hr')]));
+  ext.data[comparisonKey] = [comparison, { ...comparison, gross: 0, minutes: 180, overlaps: true, trimmed: true }];
+  ext.data.wagesByJob = { desk: { hourlyWage: 99 } };
+  const before = structuredClone(ext.data);
+  const { field, get, select, enter, document, downloads } = await review(ext);
+  get('job-scope').value = get('job-scope').children[1].value;
+  get('job-scope').events.change();
+  assert.equal(field('period').children.length, 3);
+  select('period', '0');
+  assert.match(field('totals').textContent, /1h .*Gross \$15\.75 .*Estimate \$15\.00/);
+  assert.match(field('gross').textContent, /\$0\.75 above/);
+  assert.match(field('hours').textContent, /2 shifts .*2h 30m now .*1h 30m more/);
+  assert.match(field('clocks').textContent, /3h.*30m less.*doesn’t record breaks/);
+  assert.match(field('caution').textContent, /overlapping times/);
+  assert.equal(field('days').children.length, 2);
+  assert.match(field('list').children[0].textContent, /Desk.*Sheet new.*1h 30m counted.*30m below/);
+  assert.match(field('list').children[1].textContent, /Sheet old.*older copy excluded/);
+  field('days').children[1].events.click();
+  assert.equal(document.activeElement, field('entries'));
+  assert.equal(field('day').textContent, '2025-03-22');
+  assert.match(field('list').children[0].textContent, /Lab.*Sheet last.*11:30pm–12:30am.*1h counted/);
+  enter('stub', '2:30');
+  enter('breaks', '30');
+  assert.match(field('result').textContent, /matches stub hours.*2h 30m.*matches current saved time/);
+  enter('stub', '2.51');
+  enter('breaks', '0');
+  assert.match(field('result').textContent, /36s below stub hours.*30m above/);
+  enter('stub', '0');
+  enter('breaks', '180');
+  assert.match(field('result').textContent, /2h 30m above stub hours.*2h 30m below/);
+  for (const value of ['1e2', '2:60', '0.001', '-1', 'Infinity', '181.5']) {
+    enter('stub', value === '181.5' ? '1:5' : value);
+    enter('breaks', value);
+    assert.match(field('result').textContent, /Use hours.*whole break minutes/);
+    assert.doesNotMatch(field('result').textContent, /matches/);
+  }
+  enter('breaks', '181');
+  assert.equal(field('breaks')['aria-invalid'], 'true');
+  select('period', '1');
+  assert.equal(field('result').textContent, '');
+  assert.equal(field('stub').value, '');
+  assert.equal(field('breaks').value, '');
+  assert.match(field('gross').textContent, /\$15\.00 below/);
+  assert.match(field('caution').textContent, /dropped.*overlap choices/);
+  assert.match(field('hours').textContent, /30m less/);
+  assert.deepEqual(ext.data, before);
+  assert.deepEqual(downloads, []);
+});
+
+test('History requires a fresh job choice even with matching hours and handles unclear clocks without inferring breaks', async () => {
+  const ext = extension();
+  await H.configure(ext.local, 'enable');
+  for (const hireId of ['A', 'B']) {
+    const response = await sheet(ext, hireId, 'Desk', [row(sun, hireId === 'A' ? '1 hr' : '45 mins',
+      hireId === 'A' ? '9:00 AM 10:00 AM' : '9:00 AM 9:00 AM')]);
+    response.observation.hireId = hireId;
+    await popup(ext, response);
+  }
+  ext.data[comparisonKey] = [{ ...comparison, oneJob: true, gross: 1500 }];
+  const { field, select, enter, get, panel } = await review(ext);
+  select('period', '0');
+  assert.match(field('gross').textContent, /matches the saved estimate/);
+  assert.equal(field('current').hidden, true);
+  assert.match(field('caution').textContent, /Choose the original job/);
+  const choose = hire => select('job', field('job').children.find(o => o.textContent.includes(' · ' + hire + ' · ')).value);
+  choose('A');
+  assert.match(field('hours').textContent, /Same total/);
+  assert.equal(field('list').children.length, 1);
+  enter('stub', '1.00');
+  enter('breaks', '15');
+  choose('B');
+  assert.equal(field('stub').value, '');
+  assert.equal(field('breaks').value, '');
+  assert.equal(field('breaks').disabled, true);
+  assert.match(field('clocks').textContent, /unclear/);
+  assert.match(field('hours').textContent, /15m less/);
+  enter('stub', '0.75');
+  assert.match(field('result').textContent, /matches stub hours/);
+  get('period-tab').events.click();
+  assert.equal(panel.open, false);
+  assert.equal(field('stub').value, '');
+  assert.equal(field('totals').textContent, '');
+  assert.equal(field('list').children.length, 0);
+});
+
+test('Review never equates cleared History with zero, or replaces invalid comparison storage', async () => {
+  const ext = extension();
+  const { field, panel, select } = await review(ext);
+  assert.match(field('notice').textContent, /Save a comparison/);
+  ext.data[comparisonKey] = [comparison, { ...comparison, oneJob: true }];
+  await panel.events.toggle();
+  for (const value of ['0', '1']) {
+    select('period', value);
+    assert.match(field('caution').textContent, /No current shifts/);
+    assert.equal(field('current').hidden, true);
+    assert.equal(field('hours').textContent, '');
+    assert.match(field('totals').textContent, /15\.75/);
+  }
+  ext.data[comparisonKey] = [{ ...comparison, gross: -1 }];
+  await panel.events.toggle();
+  assert.match(field('notice').textContent, /unreadable/);
+  assert.equal(field('picker').hidden, true);
+  assert.equal(ext.data[comparisonKey][0].gross, -1);
+  ext.local.get = async () => { throw new Error('private'); };
+  await panel.events.toggle();
+  assert.match(field('notice').textContent, /Could not load/);
+  assert.doesNotMatch(field('notice').textContent, /private/);
+});
+
+test('History review invalidates stale comparisons on local changes, even across racing reads', async () => {
+  const ext = extension();
+  await H.configure(ext.local, 'enable');
+  await popup(ext, await sheet(ext, 'a', 'Lab', [row(sun, '1 hr')]));
+  ext.data[comparisonKey] = [comparison];
+  const listeners = [];
+  ext.chrome.storage.onChanged = { addListener(fn) { listeners.push(fn); } };
+  const changed = key => Promise.all(listeners.map(fn => fn({ [key]: {} }, 'local')));
+  const { field, panel, select, enter } = await review(ext);
+  select('period', '0');
+  enter('stub', '1');
+  await changed('wagesByJob');
+  assert.match(field('result').textContent, /matches/);
+  const original = ext.local.get;
+  let release;
+  const stale = structuredClone(ext.data);
+  ext.local.get = () => new Promise(resolve => { release = () => resolve(stale); });
+  const pending = changed(H.PREFIX + 'a');
+  assert.equal(field('result').textContent, '');
+  assert.equal(field('list').children.length, 0);
+  ext.local.get = original;
+  delete ext.data[comparisonKey];
+  await changed(comparisonKey);
+  release();
+  await pending;
+  assert.equal(field('picker').hidden, true);
+  assert.match(field('notice').textContent, /Save a comparison/);
+  panel.open = false;
+  await panel.events.toggle();
+  assert.equal(field('notice').textContent, '');
+});
+
+test('Review counts overnight work by start date across New Year and suppresses invalid durations', async () => {
+  const ext = extension();
+  await H.configure(ext.local, 'enable');
+  const first = await sheet(ext, 'a', 'Desk', [row('Tuesday, December 31, 2024', '2 hrs', '11:00 PM 1:00 AM')]);
+  await popup(ext, first);
+  await popup(ext, await sheet(ext, 'b', 'Desk', [row('Wednesday, January 1, 2025', '30 mins', '1:00 AM 1:30 AM')]));
+  ext.data[comparisonKey] = [{ ...comparison, start: '2024-12-29', end: '2025-01-11', oneJob: true }];
+  const { field, select, panel } = await review(ext);
+  const choose = () => {
+    select('period', '0');
+    assert.equal(field('current').hidden, true);
+    select('job', field('job').children[1].value);
+  };
+  choose();
+  assert.equal(field('caution').textContent, '');
+  assert.match(field('hours').textContent, /2h 30m now/);
+  assert.match(field('days').children[0].textContent, /2024-12-31 .*2h$/);
+  assert.match(field('days').children[1].textContent, /2025-01-01 .*30m$/);
+  ext.data[H.PREFIX + 'north.campus|a'].shifts[0].minutes = -1;
+  await panel.events.toggle();
+  choose();
+  assert.match(field('caution').textContent, /invalid/);
+  assert.equal(field('current').hidden, true);
 });
