@@ -446,7 +446,31 @@ test('week-two popup keeps the first week of the displayed fortnight and exclude
   assert.equal(current.window.days.at(-1).key, '2025-03-15');
   const blank = await sheet(ext, 'second', 'Desk', [], '', [], '');
   assert.deepEqual(blank.window, current.window);
+  const submitted = await sheet(ext, 'first', 'Lab', [], 'Submitted', [], period);
+  const submittedPopup = await popup(ext, submitted);
+  assert.equal(submitted.observation.shifts.length, 0);
+  const reopened = await sheet(ext, 'second', 'Desk', [row(sun, '1 hr')], '', [], period);
+  assert.match((await popup(ext, reopened)).get('summary').textContent, /^3h total/);
+  assert.match(submittedPopup.get('summary').textContent, /^3h total/);
+  const otherProfile = await sheet(extension(), 'first', 'Lab', [], 'Submitted', [], period);
+  assert.deepEqual(otherProfile.entries, []);
   assert.equal(ext.data.historySettings, undefined);
+});
+
+test('only a matching, confirmed current fortnight extends first-week cache retention', async () => {
+  const ext = extension();
+  const current = 'March 2 – March 15';
+  const old = 'February 23 – March 8';
+  for (const [saved, opened] of [[old, old], ['', ''], [current, ''], [old, current], [current, old]]) {
+    await sheet(ext, 'first', 'Lab', [row('Saturday, March 8, 2025', '2 hrs')], '', [], saved);
+    const locked = await sheet(ext, 'first', 'Lab', [], 'Locked', [], opened);
+    assert.deepEqual(locked.entries, []);
+    assert.equal(ext.data.timesheets.first, undefined);
+  }
+  await sheet(ext, 'prior', 'Tutor', [row('Saturday, March 8, 2025', '4 hrs')], '', [], old);
+  const desk = await sheet(ext, 'second', 'Desk', [row(sun, '1 hr')], '', [], current);
+  assert.equal(ext.data.timesheets.prior, undefined);
+  assert.match((await popup(ext, desk)).get('summary').textContent, /^1h total/);
 });
 
 test('pay-period bounds use local calendar days and ignore unrelated or incomplete headings', async () => {

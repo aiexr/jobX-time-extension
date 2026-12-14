@@ -27,19 +27,22 @@ async function updateTimesheets(message) {
   const lastUpdated = now.toISOString();
   now.setDate(now.getDate() - now.getDay());
   const start = JobXHistory.calendarKey(now);
+  // Keep week one only for sheets with the same confirmed current
+  // fortnight. Apply the same rule when reopening a blank submitted sheet.
+  now.setDate(now.getDate() - 7);
+  const previousSunday = JobXHistory.calendarKey(now);
+  const expired = sheet => {
+    const samePeriod = message.confirmedStart === previousSunday && sheet?.payPeriod === payPeriod;
+    return isPastWeek(sheet, samePeriod ? previousSunday : start);
+  };
   if (!entries.length) {
-    if (!submitted || !isPastWeek(existing, start)) return existing;
+    if (!submitted || !expired(existing)) return existing;
     delete timesheets[tsId];
     await storage.set({ timesheets });
     return null;
   }
-  // A first-week job can still contribute to the current pay period.
-  // Never extend the cache for an unknown label or a historical fortnight.
-  now.setDate(now.getDate() - 7);
-  const previousSunday = JobXHistory.calendarKey(now);
-  const cutoff = message.confirmedStart === previousSunday ? previousSunday : start;
   for (const id of Object.keys(timesheets)) {
-    if (id !== tsId && isPastWeek(timesheets[id], cutoff)) delete timesheets[id];
+    if (id !== tsId && expired(timesheets[id])) delete timesheets[id];
   }
   put(timesheets, tsId, { tsId, jobTitle, payPeriod, lastUpdated, entries, byDay });
   await storage.set({ timesheets });

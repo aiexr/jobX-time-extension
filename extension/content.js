@@ -98,13 +98,14 @@
 
   function buildTwoWeekWindow(byDay, payPeriod) {
     const keys = Object.keys(byDay).sort();
-    if (keys.length === 0) return { days: [], startKey: null };
-    const [y, m, d] = keys[0].split('-').map(Number);
-    const first = new Date(y, m - 1, d);
-    // Roll back to the most recent Sunday (getDay: Sun=0)
-    first.setDate(first.getDate() - first.getDay());
-    const confirmed = confirmedPeriodStart(first, payPeriod);
-    const start = confirmed || first;
+    // Blank submitted sheets have no shifts. Check their heading against
+    // today for cache expiry, but don't manufacture chart or history data.
+    const sunday = keys.length ? new Date(`${keys[0]}T00:00:00`) : new Date();
+    sunday.setDate(sunday.getDate() - sunday.getDay());
+    const confirmed = confirmedPeriodStart(sunday, payPeriod);
+    const confirmedStart = confirmed && toKey(confirmed);
+    if (!keys.length) return { days: [], startKey: null, confirmedStart };
+    const start = confirmed || sunday;
     const days = [];
     for (let i = 0; i < 14; i++) {
       const cur = new Date(start);
@@ -118,7 +119,7 @@
         hours: Math.round((byDay[key] || 0) * 100) / 100,
       });
     }
-    return { days, startKey: toKey(start), confirmedStart: confirmed && toKey(confirmed) };
+    return { days, startKey: toKey(start), confirmedStart };
   }
 
   function isSubmittedOrLocked() {
