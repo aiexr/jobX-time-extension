@@ -320,6 +320,8 @@ try {
   // Restore an older copy with different minutes, a moved shift and a
   // separate employer at the same hour. Only the moved shift is omitted.
   await popup.locator('#history-tab').click();
+  const options = popup.locator('#history-options');
+  if (!await options.evaluate(node => node.open)) await options.locator('summary').click();
   const moved = backup('fixture-moved', 60, '2025-03-09');
   moved.shifts[0].id = '2025-03-09|9:15am|10:15am|1';
   await restore.setInputFiles({ ...file, buffer: Buffer.from(JSON.stringify({
