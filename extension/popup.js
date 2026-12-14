@@ -401,7 +401,7 @@ function initHistory() {
   toggle.addEventListener('change', () => configureHistory(toggle.checked ? 'enable' : 'disable'));
   automaticToggle.addEventListener('change', () => configureHistory(automaticToggle.checked ? 'enable-automatic' : 'disable-automatic'));
   clearButton.addEventListener('click', () => {
-    if (confirm('Clear all saved history across jobs and years? Pay-period data and wages are unaffected.')) configureHistory('clear');
+    if (confirm('Clear all saved history across jobs and years? Pay-period data, wages and Payday comparisons are unaffected.')) configureHistory('clear');
   });
   document.getElementById('goal-form').addEventListener('submit', saveWeeklyGoal);
   exportButton.addEventListener('click', exportHistory);

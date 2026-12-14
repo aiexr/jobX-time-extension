@@ -1,4 +1,5 @@
 importScripts('history.js');
+importScripts('comparisons.js');
 
 const storage = chrome.storage.local;
 
@@ -123,6 +124,13 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         return;
       }
       operation = JobXHistory.restore(storage, message.text, message.revision);
+      break;
+    case 'EDIT_PAYDAY_COMPARISONS':
+      if (sender.url !== chrome.runtime.getURL('popup.html') || message.confirmed !== true) {
+        respond({ ok: false, error: 'Confirm the change in Payday.' });
+        return;
+      }
+      operation = JobXComparisons.edit(storage, message);
       break;
     case 'SAVE_WEEKLY_GOAL':
       if (sender.url !== chrome.runtime.getURL('popup.html')) {

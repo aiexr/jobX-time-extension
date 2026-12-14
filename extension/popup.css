@@ -76,6 +76,13 @@ h1{font-size:15px;letter-spacing:-.03em;margin:0}
 
 #payday-view #payday-overlap{color:#843a20;font-weight:600}
 #payday-review{display:block;margin:6px 0}
+#payday-feedback:not(:empty){margin-top:8px;color:var(--blue)}
+#payday-saved{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}
+#payday-count{cursor:pointer;font-weight:650;color:var(--blue)}
+#payday-list{max-height:220px;overflow:auto;margin-bottom:8px}
+#payday-list section{background:white;border:1px solid var(--line);border-radius:6px;padding:8px;margin:4px 0}
+#payday-list button{float:right;margin-left:5px;font-size:12px}
+#payday-list strong{display:block}
 #payday-rows li{padding:3px 0}
 #payday-rows li label{background:#fff3da;border-radius:4px;padding:4px;justify-content:flex-start;flex-wrap:nowrap;font-weight:500;cursor:pointer}
 #payday-rows li input{margin:0;flex:none;accent-color:#147c75}

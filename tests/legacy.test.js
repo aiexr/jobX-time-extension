@@ -128,9 +128,11 @@ async function popup(ext, response) {
   };
   const context = vm.createContext({
     chrome: { ...ext.chrome, tabs }, document, Option: Element, Date: FixedDate,
+    window: { confirm: text => ext.confirm?.(text) ?? false },
     Blob, URL, TextEncoder, TextDecoder, setTimeout: callback => callback(),
   });
   vm.runInContext(source('history.js'), context);
+  vm.runInContext(source('comparisons.js'), context);
   vm.runInContext(source('payday.js'), context);
   await vm.runInContext(source('popup.js'), context);
   return { get: document.getElementById, document, downloads };
@@ -1102,4 +1104,138 @@ test('Payday compares only reviewed rows, can swap copies and never alters saved
   assert.match(field('estimate').textContent, /1h 45m/);
   assert.equal(field('gross').value, '');
   assert.deepEqual(ext.data, before);
+});
+
+const comparisonKey = 'paydayComparisonsV1';
+const comparison = {
+  start: '2025-03-09', end: '2025-03-22', minutes: 60, gross: 1575, estimate: 1500,
+  oneJob: false, overlaps: false, trimmed: false,
+};
+const editComparison = (action, fields) => ({ type: 'EDIT_PAYDAY_COMPARISONS', confirmed: true, action, ...fields });
+
+test('Payday saves only on separate confirmation, excludes identifiers and keeps snapshots independent of History', async () => {
+  const ext = extension();
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  await popup(ext, await sheet(ext, 'private-sheet-id', 'Private employer', [row(sun, '1 hr')]));
+  const before = structuredClone(ext.data);
+  const { field, select, enter, check, downloads } = await payday(ext);
+  select('period', comparison.start);
+  const save = () => field('save').events.click();
+  const rate = field('rows').children[0].children[0].children[0];
+  enter(field('gross'), '15.75');
+  check();
+  assert.equal(field('save').disabled, true, 'missing rate');
+  enter(rate, '15');
+  assert.equal(field('save').disabled, true, 'unconfirmed coverage');
+  check();
+  enter(field('gross'), '1e5');
+  assert.equal(field('save').disabled, true);
+  enter(field('gross'), '15.75');
+  assert.equal(field('save').disabled, false);
+  let prompt;
+  ext.confirm = text => { prompt = text; return false; };
+  await save();
+  assert.match(prompt, /gross \$15\.75.*estimate \$15\.00.*browser profile/);
+  assert.deepEqual(ext.data, before);
+  ext.confirm = () => true;
+  await Promise.all([save(), save()]);
+  assert.deepEqual(ext.data, { ...before, [comparisonKey]: [comparison] });
+  assert.equal(H.backupJSON(ext.data), H.backupJSON(before));
+  assert.equal(field('save').disabled, true);
+  field('export').events.click();
+  assert.doesNotMatch(await downloads[0].file.text(), /15\.75/);
+  enter(field('gross'), '14');
+  await save();
+  assert.equal(ext.data[comparisonKey].length, 2);
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'clear' });
+  ext.restart();
+  const reopened = await payday(ext);
+  const saved = reopened.field('list');
+  assert.equal(reopened.field('check').hidden, true);
+  assert.equal(reopened.field('saved').hidden, false);
+  assert.equal(saved.children.length, 2);
+  assert.match(saved.children[0].children[2].textContent, /Gross \$14.00 .*Estimate \$15.00 .*−\$1.00/);
+  assert.match(saved.children[1].children[2].textContent, /\+\$0.75/);
+  const kept = structuredClone(ext.data);
+  delete kept[comparisonKey];
+  ext.confirm = () => false;
+  await saved.children[1].children[0].events.click();
+  await reopened.field('clear').events.click();
+  assert.equal(ext.data[comparisonKey].length, 2);
+  ext.confirm = () => true;
+  await saved.children[0].children[0].events.click();
+  assert.deepEqual(ext.data[comparisonKey], [comparison]);
+  await reopened.field('clear').events.click();
+  assert.equal(reopened.field('saved').hidden, true);
+  assert.deepEqual(ext.data, kept);
+});
+
+test('Payday snapshots require reviewed overlaps and preserve scope and trimmed coverage caveats', async () => {
+  const ext = extension();
+  ext.confirm = () => true;
+  await ext.request({ type: 'CONFIGURE_HISTORY', action: 'enable' });
+  await popup(ext, await sheet(ext, 'A', 'Desk', [row(sun, '1 hr')]));
+  await popup(ext, await sheet(ext, 'B', 'Desk', [row(sun, '1 hr')]));
+  ext.data[H.RETENTION] = { epoch: ext.data[H.SETTINGS].epoch };
+  const { field, select, enter, check } = await payday(ext);
+  select('period', comparison.start);
+  select('job', field('job').children[1].value);
+  enter(field('rows').children[0].children[0].children[0], '15');
+  enter(field('gross'), '15.75');
+  check();
+  assert.equal(field('save').disabled, true);
+  await field('save').events.click();
+  assert.equal(ext.data[comparisonKey], undefined);
+  check(field('reviewed'));
+  check();
+  await field('save').events.click();
+  assert.deepEqual(ext.data[comparisonKey], [{ ...comparison, overlaps: true, oneJob: true, trimmed: true }]);
+  assert.match(field('list').children[0].children[3].textContent, /1h .*One job .*Overlaps reviewed .*History trimmed/);
+});
+
+test('Comparison writes enforce popup confirmation, exact fields, safe bounds, queue ordering and stale clear protection', async () => {
+  const ext = extension();
+  const save = row => editComparison('save', { row });
+  const other = { ...comparison, gross: 1630 };
+  const sender = { url: 'https://example.test/' };
+  assert.equal((await ext.chrome.runtime.sendMessage(save(comparison), sender)).ok, false);
+  assert.equal((await ext.request({ ...save(comparison), confirmed: false })).ok, false);
+  for (const invalid of [{ start: '2025-03-10', end: '2025-03-23' }, { end: '2025-03-23' },
+    { gross: 1.1 }, { gross: 1e12 }, { gross: null }, { estimate: -1 }, { estimate: Infinity },
+    { minutes: 0 }, { minutes: 1440 * 24000 + 1 }, { oneJob: 'false' }, { jobId: 'secret' }, { rates: [] }]) {
+    assert.equal((await ext.request(save({ ...comparison, ...invalid }))).ok, false);
+  }
+  assert.deepEqual(ext.data, {});
+  await Promise.all([comparison, other, comparison].map(row => ext.request(save(row))));
+  assert.deepEqual(ext.data[comparisonKey], [other, comparison]);
+  assert.equal((await ext.request(editComparison('clear', { expected: [comparison] }))).ok, false);
+  assert.deepEqual(ext.data[comparisonKey], [other, comparison]);
+  const rows = Array.from({ length: 104 }, (_, gross) => ({ ...comparison, gross }));
+  ext.data[comparisonKey] = rows;
+  assert.equal((await ext.request(save(other))).ok, false);
+  assert.deepEqual(ext.data[comparisonKey], rows);
+});
+
+test('Unreadable or full comparison storage never silently replaces a snapshot', async () => {
+  const ext = extension();
+  ext.confirm = () => true;
+  ext.data[comparisonKey] = [{ ...comparison, unknown: 'not readable' }];
+  const { field } = await payday(ext);
+  assert.match(field('count').textContent, /unreadable/);
+  assert.equal(field('list').children.length, 0);
+  const save = editComparison('save', { row: comparison });
+  assert.equal((await ext.request(save)).ok, false);
+  assert.equal(ext.data[comparisonKey][0].unknown, 'not readable');
+  await field('clear').events.click();
+  assert.equal(ext.data[comparisonKey], undefined);
+  await ext.request(save);
+  const remove = ext.local.remove;
+  ext.local.remove = async () => { throw new Error('storage unavailable'); };
+  const reopened = await payday(ext);
+  await reopened.field('clear').events.click();
+  assert.match(reopened.field('feedback').textContent, /Could not confirm/);
+  assert.deepEqual(ext.data[comparisonKey], [comparison]);
+  ext.local.remove = remove;
+  await reopened.field('clear').events.click();
+  assert.equal(ext.data[comparisonKey], undefined);
 });

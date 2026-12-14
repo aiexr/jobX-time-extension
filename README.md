@@ -17,7 +17,7 @@ History is separate from the pay-period chart. It starts empty and doesn't impor
 - **Manual:** Turn on **History → Save observed timesheets**. Open the popup on each sheet you want to keep.
 - **Automatic:** Also turn on **History options → Save timesheets when visited**. This is off by default. It saves once when a timesheet becomes visible after you open or reload it. It doesn't monitor edits. After editing, reload the page or open the popup.
 - **Pause:** Turn off automatic saving to keep saving manually. Turning off **Save observed timesheets** stops both and keeps your history.
-- **Clear history** removes every saved job and year after confirmation. It leaves your settings, wages, pay-period chart and downloaded files alone.
+- **Clear history** removes every saved job and year after confirmation. It leaves your settings, wages, pay-period chart, Payday comparisons and downloaded files alone.
 
 ### Read the chart
 
@@ -45,7 +45,11 @@ Check the hourly rates against what applied then. Dashboard rates can change, an
 
 This is a straight hours × rate estimate. The total rounds once to the nearest cent, so rounded job estimates can differ by a cent when added. A difference doesn’t identify which shift caused it.
 
-Gross and rate edits stay in the open check. Changing dates, jobs or tabs clears them, as does a history or rate refresh. **Export shifts and rates (CSV)** downloads dates, jobs, clock times, minutes and rates (including your edits), but not your gross amount or IDs. Keep this file private.
+Changing dates, jobs or tabs clears your inputs, as does a history or rate refresh. **Export shifts and rates (CSV)** downloads dates, jobs, clock times, minutes and rates (including your edits), but not your gross amount or IDs. Keep this file private.
+
+To keep a comparison, choose **Save comparison** and confirm. This saves just the dates, gross, estimate, minutes, and whether you filtered to one job, reviewed overlaps or had trimmed history. Anyone using this browser profile can see these amounts. Nothing is saved automatically by Payday.
+
+Open **Saved comparisons** to review or delete snapshots. They stay as you saved them, even when you change shifts or clear History. **Clear all comparisons** removes them without changing your hours. Comparisons aren’t in backups or CSVs. If you reach 104, delete one to make room.
 
 ## Export or restore
 

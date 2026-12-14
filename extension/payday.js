@@ -1,5 +1,5 @@
 // This popup-only view reads saved observations, never the rolling chart.
-// A pay stub and any rate corrections stay in the current check's DOM.
+// Rate corrections are transient. Only a confirmed aggregate comparison can be saved.
 function initPayday(history, storage, formatHours, formatCurrency, downloadFile) {
   const el = name => document.getElementById('payday-' + name);
   const period = el('period');
@@ -32,6 +32,98 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
 
   const money = amount => formatCurrency(amount / 100);
 
+  const comparisons = JobXComparisons;
+  const save = el('save');
+  const clear = el('clear');
+  const feedback = el('feedback');
+  let snapshots, candidate, editing = false, readVersion = 0;
+
+  function updateSave() {
+    const duplicate = candidate && snapshots?.some(row => comparisons.same(row, candidate));
+    const full = snapshots?.length >= comparisons.LIMIT;
+    save.disabled = editing || !snapshots || !candidate || !!duplicate || full;
+    save.textContent = duplicate ? 'Comparison saved' : full ? 'Saved list full' : 'Save comparison';
+  }
+
+  function renderSaved() {
+    const list = el('list');
+    list.replaceChildren();
+    updateSave();
+    el('saved').hidden = snapshots === undefined || snapshots?.length === 0;
+    if (el('saved').hidden) return;
+    clear.disabled = editing;
+    el('count').textContent = snapshots === null ? 'Saved comparisons unreadable' :
+      'Saved comparisons (' + snapshots.length + ')';
+    if (snapshots === null) return;
+    for (const row of [...snapshots].sort((a, b) => b.start.localeCompare(a.start))) {
+      const section = document.createElement('section');
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.classList.add('clear');
+      del.disabled = editing;
+      del.textContent = 'Delete';
+      const dates = row.start + ' – ' + row.end;
+      del.setAttribute('aria-label', 'Delete ' + dates + ' comparison, gross ' + money(row.gross));
+      del.addEventListener('click', () => edit('delete', row));
+      const heading = document.createElement('strong');
+      heading.textContent = dates;
+      const delta = row.gross - row.estimate;
+      const totals = document.createElement('div');
+      totals.textContent = 'Gross ' + money(row.gross) + ' · Estimate ' + money(row.estimate) +
+        ' · Difference ' + (delta < 0 ? '−' : delta > 0 ? '+' : '') + money(Math.abs(delta));
+      const detail = document.createElement('p');
+      detail.textContent = formatHours(row.minutes / 60) + (row.oneJob ? ' · One job' : ' · All saved jobs') +
+        (row.overlaps ? ' · Overlaps reviewed' : '') + (row.trimmed ? ' · History trimmed' : '');
+      section.append(del, heading, totals, detail);
+      list.append(section);
+    }
+  }
+
+  async function loadSaved() {
+    const version = ++readVersion;
+    try {
+      const records = await storage.get(comparisons.KEY);
+      if (version !== readVersion) return;
+      snapshots = comparisons.read(records);
+    } catch {
+      if (version !== readVersion) return;
+      snapshots = undefined;
+      feedback.textContent = 'Could not read saved comparisons. Reopen Payday to retry.';
+    }
+    renderSaved();
+  }
+
+  async function edit(action, row) {
+    if (editing || snapshots === undefined) return;
+    const prompt = action === 'clear' ? 'Delete all saved comparisons in this browser profile? History won’t change.' :
+      action === 'delete' ? 'Delete this comparison for ' + row.start + ', gross ' + money(row.gross) + '?' :
+      'Save ' + row.start + ' – ' + row.end + ', gross ' + money(row.gross) + ', estimate ' +
+      money(row.estimate) + ' and ' + formatHours(row.minutes / 60) + ' in this browser profile? ' +
+      'Also saves whether you filtered to one job, reviewed overlaps or had trimmed history. Anyone using this profile can see it.';
+    if (!window.confirm(prompt)) return;
+    const current = revision;
+    editing = true;
+    renderSaved();
+    feedback.textContent = '';
+    try {
+      const data = action === 'clear' ? { expected: snapshots } : { row };
+      const result = await chrome.runtime.sendMessage({ type: 'EDIT_PAYDAY_COMPARISONS', action, confirmed: true, ...data });
+      if (!result?.ok) throw new Error();
+      if (current === revision) feedback.textContent = action === 'save' ? 'Comparison saved for ' + row.start + ' – ' + row.end + '.' :
+        action === 'delete' ? 'Comparison deleted.' : 'Comparisons cleared.';
+    } catch {
+      if (current === revision) feedback.textContent = 'Could not confirm that change. Check saved comparisons before retrying.';
+    } finally {
+      editing = false;
+      if (!el('view').hidden) await loadSaved();
+    }
+  }
+
+  save.addEventListener('click', () => {
+    if (!save.disabled && candidate) return edit('save', candidate);
+  });
+  clear.addEventListener('click', () => edit('clear'));
+
   function updateSelection() {
     for (const entry of inputs.values()) {
       entry.duration = 0;
@@ -48,6 +140,8 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
   }
 
   function compare() {
+    candidate = null;
+    feedback.textContent = '';
     let minutes = 0, missing = 0, centMinutes = 0;
     for (const [job, { input, summary, duration, count }] of inputs) {
       input.disabled = count === 0;
@@ -88,13 +182,19 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
     else if (actual === null) output.textContent = 'Use dollars and cents, like 126.75.';
     else if (!confirm.checked) output.textContent = 'Confirm the shifts and rates before comparing.';
     else {
+      candidate = { start: period.value, end: offset(period.value, 13), gross: actual, estimate, minutes,
+        oneJob: !!scope.value, overlaps: !el('review').hidden, trimmed: saved.trimmed };
       const diff = actual - estimate;
       output.textContent = diff === 0 ? 'Gross matches the estimate.' :
         'Gross is ' + money(Math.abs(diff)) + (diff > 0 ? ' above' : ' below') + ' the estimate.';
     }
+    updateSave();
   }
 
   function reset() {
+    candidate = null;
+    feedback.textContent = '';
+    updateSave();
     gross.value = '';
     reviewed.checked = confirm.checked = false;
     el('overlap').hidden = el('review').hidden = true;
@@ -188,7 +288,10 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
 
   async function open() {
     const current = ++revision;
+    snapshots = undefined;
     reset();
+    renderSaved();
+    loadSaved();
     period.disabled = scope.disabled = true;
     period.replaceChildren(new Option('Choose a two-week period', ''));
     scope.replaceChildren(new Option('All saved jobs', ''));
@@ -234,8 +337,16 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
   // An automatically captured correction must not leave a stale match open.
   chrome.storage.onChanged?.addListener((changes, area) => {
     if (area !== 'local' || el('view').hidden) return;
+    if (Object.hasOwn(changes, comparisons.KEY)) loadSaved();
     if (Object.keys(changes).some(key => key.startsWith(history.PREFIX) ||
         [history.SETTINGS, history.RETENTION, 'wagesByJob'].includes(key))) open();
   });
-  return { open, close() { revision++; reset(); } };
+  return { open, close() {
+    revision++;
+    readVersion++;
+    snapshots = undefined;
+    el('saved').open = false;
+    renderSaved();
+    reset();
+  } };
 }

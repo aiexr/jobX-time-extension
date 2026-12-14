@@ -106,9 +106,17 @@
           </div>
           <label><input id="payday-confirm" type="checkbox" /> These shifts and rates cover the same work as the gross amount.</label>
           <div id="payday-result" role="status"></div>
-          <p id="payday-privacy">Hours × rates only. The extension doesn’t save or export your gross amount.</p>
+          <p id="payday-privacy">Hours × rates only. Gross stays in this check unless you save a comparison. It’s never in the CSV.</p>
+          <button type="button" id="payday-save" disabled>Save comparison</button>
           <button type="button" id="payday-export">Export shifts and rates (CSV)</button>
         </div>
+        <div id="payday-feedback" role="status"></div>
+        <details id="payday-saved" hidden>
+          <summary id="payday-count">Saved comparisons</summary>
+          <p>Snapshots in this browser profile. Estimates only, not verified pay periods. Changing or clearing History won’t update them.</p>
+          <div id="payday-list"></div>
+          <button type="button" id="payday-clear" class="clear">Clear all comparisons</button>
+        </details>
       </section>
     </main>
     <footer role="status"><div id="history-status" class="status"></div><div id="status" class="status"></div></footer>
@@ -118,6 +126,7 @@
       </a>
     </div>
     <script src="history.js"></script>
+    <script src="comparisons.js"></script>
     <script src="payday.js"></script>
     <script src="popup.js"></script>
   </body>
