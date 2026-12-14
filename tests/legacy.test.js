@@ -429,6 +429,52 @@ test('combined Sunday–Saturday fortnight: same-day grouped shifts, both job ba
   assert.equal(get('saved-total').textContent, 'No saved hours');
 });
 
+test('each weekly estimate covers only hours with rates, never zero for unpriced work', async () => {
+  const ext = extension();
+  await sheet(ext, '', '', [], '', [['Desk', '$18']]);
+  await sheet(ext, 'desk', 'Desk', [row(sun, '1 hr 15 mins')]);
+  const lab = await sheet(ext, 'lab', 'Lab', [row(sun, '30 mins'), row(sat, '2 hrs')]);
+  const { get } = await popup(ext, lab);
+  assert.match(get('summary').textContent, /^3h 45m total .*est \$22\.50 for 1h 15m of 3h 45m$/);
+  assert.match(get('chart').children[7].innerHTML, /est \$22\.50 for 1h 15m of 1h 45m/);
+  assert.match(get('chart').children[15].innerHTML, /2h<.*rate missing/);
+  assert.doesNotMatch(get('chart').children[15].innerHTML, /\$/);
+  assert.match(get('legend').innerHTML, /Lab .*2h 30m.*rate missing.*Desk .*\$18\.00/);
+  assert.match(get('status').textContent, /dashboard/);
+
+  await sheet(ext, '', '', [], '', [['Lab', '$16']]);
+  const synced = await popup(ext, lab);
+  assert.match(synced.get('summary').textContent, /est \$62\.50$/);
+  assert.match(synced.get('chart').children[7].innerHTML, /est \$30\.50$/);
+  assert.match(synced.get('chart').children[15].innerHTML, /est \$32\.00$/);
+  assert.doesNotMatch(synced.get('legend').innerHTML, /rate missing/);
+  assert.doesNotMatch(synced.get('status').textContent, /dashboard/);
+});
+
+test('coverage counts minutes exactly and rounds money only after adding priced shifts', async () => {
+  const ext = extension();
+  await sheet(ext, '', '', [], '', [['Desk', '$17.55']]);
+  await sheet(ext, 'a', 'Desk', [row(sun, '1 min')]);
+  await sheet(ext, 'b', 'Desk', [row(sun, '1 min')]);
+  const lab = await sheet(ext, 'c', 'Lab', [row(sat, '1 min')]);
+  const { get } = await popup(ext, lab);
+  assert.match(get('summary').textContent, /est \$0\.59 for 2m of 3m$/);
+  assert.match(get('chart').children[7].innerHTML, /est \$0\.59$/);
+  assert.doesNotMatch(get('chart').children[15].innerHTML, /\$/);
+});
+
+test('empty weeks have no estimate and out-of-period wages do not affect coverage', async () => {
+  const ext = extension();
+  await sheet(ext, '', '', [], '', [['Desk', '$18']]);
+  await sheet(ext, 'desk', 'Desk', [row('Sunday, March 23, 2025', '1 hr')]);
+  const lab = await sheet(ext, 'lab', 'Lab', [row(sun, '20 mins')]);
+  const { get } = await popup(ext, lab);
+  assert.doesNotMatch(get('summary').textContent, /\$/);
+  assert.match(get('chart').children[7].innerHTML, /rate missing/);
+  assert.doesNotMatch(get('chart').children[15].innerHTML, /rate missing|\$/);
+  assert.match(get('status').textContent, /dashboard/);
+});
+
 test('week-two popup keeps the first week of the displayed fortnight and excludes the next period', async () => {
   const ext = extension();
   const period = 'March 2 – March 15';

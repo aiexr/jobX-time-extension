@@ -432,9 +432,28 @@ function normalizeJobTitle(title) {
   return String(title || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-function render(data) {
-  const { window, estEarnings, hasEstimatedEarnings } = data;
-  const days = window.days;
+// Price the visible shifts independently for each subtotal. A rate for one
+// job (or week) doesn't mean every hour has a known value.
+function earnings(days, totalHours) {
+  let pricedMinutes = 0;
+  let centMinutes = 0;
+  for (const day of days) {
+    for (const { hours, hourlyWage } of day.segments) {
+      if (!Number.isFinite(hourlyWage) || hourlyWage <= 0) continue;
+      const minutes = Math.round(hours * 60);
+      pricedMinutes += minutes;
+      centMinutes += Math.round(hourlyWage * 100) * minutes;
+    }
+  }
+  const totalMinutes = Math.round(totalHours * 60);
+  const missing = pricedMinutes < totalMinutes;
+  if (!pricedMinutes) return { missing, label: missing ? ' · rate missing' : '' };
+  const amount = formatCurrency(Math.round(centMinutes / 60) / 100);
+  const coverage = missing ? ` for ${formatHours(pricedMinutes / 60)} of ${formatHours(totalHours)}` : '';
+  return { missing, label: ` · est ${amount}${coverage}` };
+}
+
+function render(days) {
   if (!days.length) {
     setStatus('No entries found on this page.', true);
     return;
@@ -444,8 +463,9 @@ function render(data) {
   const workedDays = days.filter((d) => d.hours > 0).length;
   const today = H.calendarKey(new Date());
 
+  const period = earnings(days, total);
   summaryEl.textContent = `${formatHours(total)} total · ${workedDays} day${workedDays === 1 ? '' : 's'} worked · avg ${formatHours(total / Math.max(workedDays, 1))}/day` +
-    (hasEstimatedEarnings ? ` · est ${formatCurrency(estEarnings)}` : '');
+    period.label;
 
   chartEl.innerHTML = '';
   for (let i = 0; i < days.length; i++) {
@@ -480,21 +500,15 @@ function render(data) {
       const weekDays = days.slice(i - 6, i + 1);
       const weekTotal = weekDays.reduce((s, wd) => s + wd.hours, 0);
       const weekWorked = weekDays.filter(wd => wd.hours > 0).length;
-      const weekEarnings = weekDays.reduce((sum, wd) => {
-        if (!wd.segments || wd.segments.length === 0) return sum;
-        return sum + wd.segments.reduce((inner, seg) => {
-          if (!Number.isFinite(seg.hourlyWage)) return inner;
-          return inner + (seg.hours * seg.hourlyWage);
-        }, 0);
-      }, 0);
       const weekEl = document.createElement('div');
       weekEl.className = 'week-total';
       weekEl.innerHTML = `<span class="week-total-hours">${formatHours(weekTotal)}</span> this week` +
         (weekWorked > 0 ? ` · ${weekWorked} day${weekWorked === 1 ? '' : 's'}` : '') +
-        (hasEstimatedEarnings ? ` · est ${formatCurrency(weekEarnings)}` : '');
+        earnings(weekDays, weekTotal).label;
       chartEl.appendChild(weekEl);
     }
   }
+  return period;
 }
 
 function setStatus(msg, isError) {
@@ -538,18 +552,7 @@ function mergeTimesheets(currentResp, timesheets, wagesByJob, currentTsId) {
     }
     if (isCurrent || totalHours) jobSummaries.push({ tsId, jobTitle, totalHours, isCurrent, color, hourlyWage });
   }
-  const estEarnings = jobSummaries.reduce((sum, j) => {
-    if (!Number.isFinite(j.hourlyWage)) return sum;
-    return sum + (j.totalHours * j.hourlyWage);
-  }, 0);
-  const hasEstimatedEarnings = jobSummaries.some((j) => Number.isFinite(j.hourlyWage));
-
-  return {
-    mergedWindow: { days, startKey: currentResp.window.startKey },
-    jobSummaries,
-    estEarnings,
-    hasEstimatedEarnings,
-  };
+  return { days, jobSummaries };
 }
 
 function renderLegend(jobSummaries) {
@@ -561,7 +564,7 @@ function renderLegend(jobSummaries) {
   }
   legendEl.style.display = '';
   legendEl.innerHTML = jobSummaries.map(j =>
-    `<span class="legend-item${j.isCurrent ? ' current' : ''}"><span class="legend-dot" style="background:${j.color}"></span>${esc(j.jobTitle)} <span class="legend-hours">${formatHours(j.totalHours)}</span>${Number.isFinite(j.hourlyWage) ? ` <span class="legend-hours">@ ${formatCurrency(j.hourlyWage)}/h</span>` : ''}</span>`
+    `<span class="legend-item${j.isCurrent ? ' current' : ''}"><span class="legend-dot" style="background:${j.color}"></span>${esc(j.jobTitle)} <span class="legend-hours">${formatHours(j.totalHours)}</span>${Number.isFinite(j.hourlyWage) && j.hourlyWage > 0 ? ` <span class="legend-hours">@ ${formatCurrency(j.hourlyWage)}/h</span>` : ' · rate missing'}</span>`
   ).join('');
 }
 
@@ -614,8 +617,8 @@ async function renderManagement(timesheets, currentResp) {
 
 async function showPeriod(resp) {
   const { timesheets = {}, wagesByJob = {} } = await storage.get(['timesheets', 'wagesByJob']);
-  const { mergedWindow, jobSummaries, estEarnings, hasEstimatedEarnings } = mergeTimesheets(resp, timesheets, wagesByJob, resp.tsId);
-  render({ window: mergedWindow, estEarnings, hasEstimatedEarnings });
+  const { days, jobSummaries } = mergeTimesheets(resp, timesheets, wagesByJob, resp.tsId);
+  const period = render(days);
   renderLegend(jobSummaries);
   document.getElementById('job-title').textContent = resp.jobTitle && resp.jobTitle !== 'Unknown Job' ? resp.jobTitle : '';
   await renderManagement(timesheets, resp);
@@ -625,7 +628,7 @@ async function showPeriod(resp) {
     const count = resp.entries.length;
     setStatus(`Parsed ${count} entr${count === 1 ? 'y' : 'ies'}` +
       (jobSummaries.length > 1 ? ` · ${jobSummaries.length} jobs combined` : '') +
-      (hasEstimatedEarnings ? '' : ' · sync wages from dashboard to see earnings') + '.');
+      (period?.missing ? ' · open the popup on your dashboard to sync rates' : '') + '.');
   }
 }
 

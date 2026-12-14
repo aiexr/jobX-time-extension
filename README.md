@@ -5,7 +5,7 @@ This Chrome and Edge extension combines hours from multiple JobX timesheets in o
 ## Get started
 
 1. Open `chrome://extensions` or `edge://extensions`, turn on **Developer mode**, and choose **Load unpacked**. Select the [extension](extension/) folder. After updates, reload the extension and refresh open JobX tabs.
-2. Open the extension on your JobX dashboard to save the hourly rates shown there. Only jobs with a known rate count toward estimated earnings.
+2. Open the extension on your JobX dashboard to save the hourly rates shown there. If a rate is missing, the chart shows how many hours each estimate covers. A week with no known rates shows “rate missing” instead of $0.
 3. Open the extension on each timesheet. **Pay period** shows 14 days starting on Sunday, with a subtotal for each week.
 
 A blank timesheet can still show cached hours. If the sheet is submitted or locked and all its saved shifts predate this week, the extension drops it from the pay-period cache.

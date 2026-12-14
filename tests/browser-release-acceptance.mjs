@@ -202,8 +202,26 @@ try {
   assert.equal(after[newKey].shifts[0].minutes, 120);
   assert.deepEqual(after.historySettings, before.historySettings);
   assert.equal(after.historySettings.automatic, false);
+  // Give the other week a cached job with a rate. The fixture's own
+  // hour has no wage, so it must not be offered as an estimated $0.
+  await popup.evaluate(() => chrome.storage.local.set({
+    wagesByJob: { tutor: { jobTitle: 'Tutor', hourlyWage: 18 } },
+    timesheets: {
+      tutor: { tsId: 'tutor', jobTitle: 'Tutor', byDay: { '2025-03-16': 2 } },
+    },
+  }));
+  await page.bringToFront();
+  await popup.reload();
+  await popup.waitForFunction(() => document.querySelector('#summary').textContent.includes('3h total'));
+  assert.match(await popup.locator('#summary').textContent(), /est \$36\.00 for 2h of 3h$/);
+  const weeks = await popup.locator('.week-total').allTextContents();
+  assert.match(weeks[0], /rate missing/);
+  assert.doesNotMatch(weeks[0], /\$/);
+  assert.match(weeks[1], /est \$36\.00$/);
+  assert.match(await popup.locator('#legend').textContent(), /Synthetic Desk .*rate missing/);
+  assert.deepEqual((await storage())[key], before[key]);
   assert.deepEqual(unexpected, []);
-  console.log(`PASS ${pin}: unpacked MV3 worker and content script, automatic opt-in, conflict preview/cancel/restore, local fixture only.`);
+  console.log(`PASS ${pin}: unpacked MV3 worker and content script, automatic opt-in, conflict preview/cancel/restore, partial pay estimates, local fixture only.`);
 } finally {
   try { if (browser) await browser.close(); }
   finally { await rm(work, { recursive: true, force: true }); }
