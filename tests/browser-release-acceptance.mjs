@@ -135,7 +135,11 @@ try {
   const automatic = popup.locator('#automatic-capture');
   await capture.waitFor({ state: 'visible' });
   await popup.waitForFunction(() => !document.getElementById('capture-toggle').disabled);
+  assert.equal(await popup.locator('#history-data').isVisible(), false);
+  assert.equal(await popup.locator('#history-empty').isVisible(), true);
+  assert.equal(await popup.locator('#clear-history').isVisible(), false);
   await popup.locator('#history-options summary').click();
+  assert.equal(await popup.locator('#clear-history').isVisible(), true);
   assert.equal(await capture.isChecked(), false);
   assert.equal(await automatic.isChecked(), false);
   assert.equal(await automatic.isDisabled(), true);
@@ -219,6 +223,8 @@ try {
   await restore.setInputFiles(file);
   await expectStatus('Local matches kept: 1');
   await finishRestore(1);
+  assert.equal(await popup.locator('#history-empty').isVisible(), false);
+  assert.equal(await popup.locator('#history-data').isVisible(), true);
   assert.equal(await popup.locator('#saved-total').textContent(), '3h');
   assert.equal(await capture.isChecked(), false);
   assert.equal(await automatic.isChecked(), false);
@@ -251,20 +257,22 @@ try {
   }));
   await page.bringToFront();
   await popup.reload();
-  await popup.waitForFunction(() => document.querySelector('#status').textContent.length > 0);
-  assert.match(await popup.locator('#summary').textContent(), /^3h total/);
-  assert.match(await popup.locator('#summary').textContent(), /est \$36\.00 for 2h of 3h$/);
+  await popup.locator('#summary').waitFor({ state: 'visible' });
+  assert.equal(await popup.locator('#total-hours').textContent(), '3h');
+  assert.equal(await popup.locator('#pay-total').textContent(), '$36.00');
+  assert.equal(await popup.locator('#pay-coverage').textContent(), 'for 2h of 3h');
+  assert.equal(await popup.locator('.week-range').count(), 2);
   const weeks = await popup.locator('.week-total').allTextContents();
   assert.match(weeks[0], /rate missing/);
   assert.doesNotMatch(weeks[0], /\$/);
   assert.match(weeks[1], /est \$36\.00$/);
   assert.match(await popup.locator('#legend').textContent(), /Synthetic Desk .*rate missing/);
   assert.deepEqual((await storage())[key], before[key]);
-  for (const [mode, expectedWage, summary] of [
-    ['known', 16.5, /est \$52\.50$/],
-    ['blank', null, /est \$36\.00 for 2h of 3h$/],
-    ['zero', 0, /est \$36\.00$/],
-    ['conflict', null, /est \$36\.00 for 2h of 3h$/],
+  for (const [mode, expectedWage, estimate, pricedHours] of [
+    ['known', 16.5, '$52.50', ''],
+    ['blank', null, '$36.00', 'for 2h of 3h'],
+    ['zero', 0, '$36.00', ''],
+    ['conflict', null, '$36.00', 'for 2h of 3h'],
   ]) {
     await page.goto(dashboard + mode);
     await page.bringToFront();
@@ -283,8 +291,9 @@ try {
     await page.locator('tbody').evaluate(body => body.replaceChildren());
     await page.bringToFront();
     await popup.reload();
-    await popup.waitForFunction(() => document.querySelector('#status').textContent.startsWith('Parsed'));
-    assert.match(await popup.locator('#summary').textContent(), summary);
+    await popup.locator('#summary').waitFor({ state: 'visible' });
+    assert.equal(await popup.locator('#pay-total').textContent(), estimate);
+    assert.equal(await popup.locator('#pay-coverage').textContent(), pricedHours);
     const firstWeek = await popup.locator('.week-total').first().textContent();
     if (expectedWage === null) assert.match(firstWeek, /rate missing$/);
     if (mode === 'zero') assert.match(firstWeek, /est \$0\.00$/);
@@ -297,20 +306,9 @@ try {
   await popup.locator('#payday-tab').click();
   const period = popup.locator('#payday-period');
   await period.selectOption('2025-03-09');
-  const calendar = popup.locator('#payday-calendar');
-  const paycheck = popup.locator('#payday-paycheck');
-  assert.equal(await calendar.isChecked(), false);
-  await calendar.check();
-  assert.equal(await period.isDisabled(), true);
-  assert.match(await paycheck.textContent(), /No saved shifts in published work periods/);
-  await calendar.uncheck();
-  assert.equal(await period.inputValue(), '2025-03-09');
-  assert.equal(await paycheck.textContent(), '');
-  const coverage = popup.locator('#payday-coverage');
-  assert.equal(await coverage.isVisible(), true);
-  assert.match(await coverage.textContent(), /Saved shifts only.*doesn’t verify the employer’s pay period.*Match these dates to your stub/);
-  const gross = popup.locator('#payday-gross');
-  assert.match(await gross.getAttribute('aria-describedby'), /\bpayday-coverage\b/);
+  const gross = popup.getByLabel('Gross pay on stub ($)');
+  assert.equal(await gross.isVisible(), true);
+  assert.equal(await popup.locator('[placeholder], a[href*="ko-fi.com"]').count(), 0);
   const confirmed = popup.locator('#payday-confirm');
   const result = popup.locator('#payday-result');
   const hourly = popup.locator('#payday-rows input');
@@ -348,7 +346,7 @@ try {
   assert.equal(await result.textContent(), '');
   // Restore an older copy with different minutes, a moved shift and a
   // separate employer at the same hour. Only the moved shift is omitted.
-  // Include a separate New Year period for the student calendar check.
+  // Include a separate New Year period to check both boundaries.
   await popup.locator('#history-tab').click();
   const options = popup.locator('#history-options');
   if (!await options.evaluate(node => node.open)) await options.locator('summary').click();
@@ -395,16 +393,20 @@ try {
   assert.equal(await exportButton.isDisabled(), true);
   assert.deepEqual(await storage(), overlapBaseline);
 
-  // Only the two boundary shifts belong to the published New Year period.
-  await calendar.check();
+  // Only the two boundary shifts belong to this two-week period.
   await period.selectOption('2026-12-20');
   assert.equal(await period.locator('option:checked').textContent(), '2026-12-20 – 2027-01-02');
-  assert.match(await paycheck.textContent(), /Published paycheck date · 2027-01-08/);
   assert.equal(await popup.locator('#payday-estimate').textContent(), '2h without a rate');
   assert.equal(await gross.inputValue(), '');
-  await calendar.uncheck();
-  assert.equal(await period.inputValue(), '2025-03-09');
-  assert.equal(await paycheck.textContent(), '');
+  await popup.locator('#history-tab').click();
+  const heading = popup.locator('#history-month');
+  await popup.waitForFunction(() => document.querySelector('#history-month').textContent.includes('2027'));
+  const latestDay = popup.locator('#heatmap button').last();
+  assert.equal(await latestDay.locator('.date').textContent(), '3');
+  assert.match(await latestDay.getAttribute('aria-label'), /2027/);
+  await popup.locator('#heatmap').evaluate(grid => { grid.scrollTop = 0; });
+  await popup.waitForFunction(() => !document.querySelector('#history-month').textContent.includes('2027'));
+  assert.match(await heading.textContent(), /2026/);
   assert.deepEqual(await storage(), overlapBaseline);
   assert.deepEqual(unexpected, []);
   console.log(`PASS ${pin}: unpacked MV3 worker and content script, automatic opt-in, conflict and repeat restore, partial pay estimates, dashboard refresh, Payday overlap review and calendar boundaries, local fixtures only.`);

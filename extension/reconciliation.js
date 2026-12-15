@@ -66,8 +66,6 @@ function initReconciliation(history, storage, formatHours, formatCurrency) {
   function reset() {
     version++;
     snapshots = saved = snapshot = null;
-    el('calendar').checked = false;
-    el('paycheck').textContent = '';
     resetCurrent();
     el('picker').hidden = el('snapshot').hidden = true;
     period.replaceChildren();
@@ -175,15 +173,8 @@ function initReconciliation(history, storage, formatHours, formatCurrency) {
     el('current').hidden = false;
   }
 
-  // A date match is for reference only. Snapshots don't identify a payroll.
-  function showPaycheck() {
-    el('paycheck').textContent = snapshot && el('calendar').checked ?
-      DartmouthStudent.label(snapshot.start, snapshot.end) : '';
-  }
-
   function selectPeriod() {
     snapshot = period.value && snapshots ? snapshots[Number(period.value)] : null;
-    showPaycheck();
     el('snapshot').hidden = !snapshot;
     job.replaceChildren(new Option('Choose a job', ''));
     job.value = '';
@@ -236,7 +227,6 @@ function initReconciliation(history, storage, formatHours, formatCurrency) {
   }
 
   panel.addEventListener('toggle', refresh);
-  el('calendar').addEventListener('change', showPaycheck);
   period.addEventListener('change', selectPeriod);
   job.addEventListener('change', selectJob);
   stub.addEventListener('input', compare);

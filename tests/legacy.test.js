@@ -133,7 +133,6 @@ async function popup(ext, response) {
   });
   vm.runInContext(source('history.js'), context);
   vm.runInContext(source('comparisons.js'), context);
-  vm.runInContext(source('student-calendar.js'), context);
   vm.runInContext(source('payday.js'), context);
   vm.runInContext(source('reconciliation.js'), context);
   await vm.runInContext(source('popup.js'), context);
@@ -430,7 +429,12 @@ test('combined Sunday–Saturday fortnight: same-day grouped shifts, both job ba
   assert.match(chart[7].innerHTML, />3h<.*\$55\.00/);
   assert.match(chart[15].innerHTML, />3h<.*\$50\.00/);
   assert.match(get('legend').innerHTML, /Library Assistant .*3h.*Desk .*3h/);
-  assert.equal(get('summary').textContent, '6h total · 2 days worked · avg 3h/day · est $105.00');
+  assert.equal(get('summary').hidden, false);
+  assert.equal(get('total-hours').textContent, '6h');
+  assert.equal(get('worked-days').textContent, '2');
+  assert.equal(get('daily-average').textContent, '3h');
+  assert.equal(get('pay-total').textContent, '$105.00');
+  assert.equal(get('pay-coverage').textContent, '');
   assert.equal(get('saved-total').textContent, 'No saved hours');
 });
 
@@ -440,7 +444,9 @@ test('each weekly estimate covers only hours with rates, never zero for unpriced
   await sheet(ext, 'desk', 'Desk', [row(sun, '1 hr 15 mins')]);
   const lab = await sheet(ext, 'lab', 'Lab', [row(sun, '30 mins'), row(sat, '2 hrs')]);
   const { get } = await popup(ext, lab);
-  assert.match(get('summary').textContent, /^3h 45m total .*est \$22\.50 for 1h 15m of 3h 45m$/);
+  assert.equal(get('total-hours').textContent, '3h 45m');
+  assert.equal(get('pay-total').textContent, '$22.50');
+  assert.equal(get('pay-coverage').textContent, 'for 1h 15m of 3h 45m');
   assert.match(get('chart').children[7].innerHTML, /est \$22\.50 for 1h 15m of 1h 45m/);
   assert.match(get('chart').children[15].innerHTML, /2h<.*rate missing/);
   assert.doesNotMatch(get('chart').children[15].innerHTML, /\$/);
@@ -449,7 +455,7 @@ test('each weekly estimate covers only hours with rates, never zero for unpriced
 
   await sheet(ext, '', '', [], '', [['Lab', '$16']]);
   const synced = await popup(ext, lab);
-  assert.match(synced.get('summary').textContent, /est \$62\.50$/);
+  assert.equal(synced.get('pay-total').textContent, '$62.50');
   assert.match(synced.get('chart').children[7].innerHTML, /est \$30\.50$/);
   assert.match(synced.get('chart').children[15].innerHTML, /est \$32\.00$/);
   assert.doesNotMatch(synced.get('legend').innerHTML, /rate missing/);
@@ -463,7 +469,8 @@ test('coverage counts minutes exactly and rounds money only after adding priced 
   await sheet(ext, 'b', 'Desk', [row(sun, '1 min')]);
   const lab = await sheet(ext, 'c', 'Lab', [row(sat, '1 min')]);
   const { get } = await popup(ext, lab);
-  assert.match(get('summary').textContent, /est \$0\.59 for 2m of 3m$/);
+  assert.equal(get('pay-total').textContent, '$0.59');
+  assert.equal(get('pay-coverage').textContent, 'for 2m of 3m');
   assert.match(get('chart').children[7].innerHTML, /est \$0\.59$/);
   assert.doesNotMatch(get('chart').children[15].innerHTML, /\$/);
 });
@@ -474,7 +481,7 @@ test('empty weeks have no estimate and out-of-period wages do not affect coverag
   await sheet(ext, 'desk', 'Desk', [row('Sunday, March 23, 2025', '1 hr')]);
   const lab = await sheet(ext, 'lab', 'Lab', [row(sun, '20 mins')]);
   const { get } = await popup(ext, lab);
-  assert.doesNotMatch(get('summary').textContent, /\$/);
+  assert.doesNotMatch(get('pay-total').textContent, /\$/);
   assert.match(get('chart').children[7].innerHTML, /rate missing/);
   assert.doesNotMatch(get('chart').children[15].innerHTML, /rate missing|\$/);
   assert.match(get('status').textContent, /dashboard/);
@@ -492,7 +499,8 @@ test('dashboard refresh clears unreadable rates, preserves absent titles, and co
     assert.equal(ext.data.wagesByJob.lab.hourlyWage, null);
     assert.equal(ext.data.wagesByJob.tutor.hourlyWage, 18);
     const { get } = await popup(ext, lab);
-    assert.match(get('summary').textContent, /est \$21\.00 for 1h of 3h$/);
+    assert.equal(get('pay-total').textContent, '$21.00');
+    assert.equal(get('pay-coverage').textContent, 'for 1h of 3h');
     assert.match(get('chart').children[15].innerHTML, /rate missing/);
   }
   const zero = await sheet(ext, '', '', [], '', [['Lab', '$0.00']]);
@@ -500,7 +508,7 @@ test('dashboard refresh clears unreadable rates, preserves absent titles, and co
   assert.equal(zero.unavailable, 0);
   assert.equal(ext.data.wagesByJob.lab.hourlyWage, 0);
   const { get } = await popup(ext, lab);
-  assert.match(get('summary').textContent, /est \$21\.00$/);
+  assert.equal(get('pay-total').textContent, '$21.00');
   assert.match(get('chart').children[15].innerHTML, /est \$0\.00$/);
   assert.match(get('legend').innerHTML, /Lab .*@ \$0\.00\/h/);
   assert.doesNotMatch(get('status').textContent, /dashboard/);
@@ -519,12 +527,12 @@ test('one dashboard refresh never guesses when normalized titles have different 
     assert.equal(result.count, 0);
     assert.equal(result.unavailable, 1);
     assert.equal(ext.data.wagesByJob['help desk'].hourlyWage, null);
-    assert.match((await popup(ext, response)).get('summary').textContent, /rate missing$/);
+    assert.match((await popup(ext, response)).get('pay-total').textContent, /^Rate missing$/);
   }
   const consistent = await open([one, ['help desk', '$17.50']]);
   assert.equal(consistent.count, 1);
   assert.equal(consistent.unavailable, 0);
-  assert.match((await popup(ext, response)).get('summary').textContent, /est \$17\.50$/);
+  assert.equal((await popup(ext, response)).get('pay-total').textContent, '$17.50');
 });
 
 test('week-two popup keeps the first week of the displayed fortnight and excludes the next period', async () => {
@@ -536,7 +544,7 @@ test('week-two popup keeps the first week of the displayed fortnight and exclude
   assert.equal(ext.data.timesheets.old, undefined);
   const current = await sheet(ext, 'second', 'Desk', [row(sun, '1 hr')], '', [], period);
   const { get } = await popup(ext, current);
-  assert.match(get('summary').textContent, /^3h total/);
+  assert.equal(get('total-hours').textContent, '3h');
   assert.match(get('chart').children[7].innerHTML, />2h</);
   assert.match(get('chart').children[15].innerHTML, />1h</);
   assert.doesNotMatch(get('legend').innerHTML, /Tutor/);
@@ -548,8 +556,8 @@ test('week-two popup keeps the first week of the displayed fortnight and exclude
   const submittedPopup = await popup(ext, submitted);
   assert.equal(submitted.observation.shifts.length, 0);
   const reopened = await sheet(ext, 'second', 'Desk', [row(sun, '1 hr')], '', [], period);
-  assert.match((await popup(ext, reopened)).get('summary').textContent, /^3h total/);
-  assert.match(submittedPopup.get('summary').textContent, /^3h total/);
+  assert.equal((await popup(ext, reopened)).get('total-hours').textContent, '3h');
+  assert.equal(submittedPopup.get('total-hours').textContent, '3h');
   const otherProfile = await sheet(extension(), 'first', 'Lab', [], 'Submitted', [], period);
   assert.deepEqual(otherProfile.entries, []);
   assert.equal(ext.data.historySettings, undefined);
@@ -568,7 +576,7 @@ test('only a matching, confirmed current fortnight extends first-week cache rete
   await sheet(ext, 'prior', 'Tutor', [row('Saturday, March 8, 2025', '4 hrs')], '', [], old);
   const desk = await sheet(ext, 'second', 'Desk', [row(sun, '1 hr')], '', [], current);
   assert.equal(ext.data.timesheets.prior, undefined);
-  assert.match((await popup(ext, desk)).get('summary').textContent, /^1h total/);
+  assert.equal((await popup(ext, desk)).get('total-hours').textContent, '1h');
 });
 
 test('pay-period bounds use local calendar days and ignore unrelated or incomplete headings', async () => {
@@ -590,7 +598,7 @@ test('three twenty-minute jobs make a full hour without rounding each bar first'
   await sheet(ext, 'b', 'B', [row(sun, '20 mins')]);
   const response = await sheet(ext, 'c', 'C', [row(sun, '20 mins')]);
   const { get } = await popup(ext, response);
-  assert.match(get('summary').textContent, /^1h total/);
+  assert.equal(get('total-hours').textContent, '1h');
   assert.match(get('chart').firstElementChild.innerHTML, />1h</);
 });
 
@@ -646,8 +654,8 @@ test('a history storage failure remains visible alongside successful pay-period 
   ext.local.set = async () => { throw new Error('storage full'); };
   const { get } = await popup(ext, response);
   assert.match(get('history-status').textContent, /could not be saved: storage full/);
-  assert.match(get('status').textContent, /Parsed 1 entry/);
-  assert.match(get('summary').textContent, /1h total/);
+  assert.equal(get('summary').hidden, false);
+  assert.equal(get('total-hours').textContent, '1h');
 });
 
 test('history options download the weekly summary for the active filters, without changing storage', async () => {
@@ -1510,28 +1518,42 @@ test('Review counts overnight work by start date across New Year and suppresses 
   assert.equal(field('current').hidden, true);
 });
 
-test('Dartmouth student calendar covers only the two published schedules, including their boundary days', () => {
-  const calendar = vm.runInNewContext(source('student-calendar.js') + '\nDartmouthStudent');
-  const dates = [];
-  for (let day = Date.parse('2025-12-21'); day <= Date.parse('2027-12-18'); day += 86400000) {
-    const key = new Date(day).toISOString().slice(0, 10);
-    dates.push(key);
-    assert.equal(calendar.forDays([key]).length, 1, key);
-  }
-  const periods = calendar.forDays(dates);
-  assert.equal(periods.length, 52);
-  assert.equal(calendar.forDays(['2025-12-20', '2027-12-19']).length, 0);
-  assert.match(calendar.label('2025-12-21', '2026-01-03'), /2026-01-09/);
-  assert.match(calendar.label('2027-12-05', '2027-12-18'), /2027-12-24/);
-  assert.match(calendar.label('2026-12-20', '2027-01-01'), /No exact work period/);
-  for (const { start, end, paycheck } of periods) {
-    assert.equal(Date.parse(end) - Date.parse(start), 13 * 86400000);
-    assert.equal(new Date(start).getUTCDay(), 0);
-    assert.ok(paycheck > end);
+test('History cells show the day number and retain full dates for hover and screen readers', async () => {
+  const ext = extension();
+  await H.configure(ext.local, 'enable');
+  const { get } = await popup(ext, await sheet(ext, 'a', 'Desk', [row(sun, '1 hr')]));
+  const day = get('heatmap').lastElementChild;
+  assert.equal(day.children[0].textContent, '9');
+  assert.equal(day.title, new Date('2025-03-09T12:00:00').toLocaleDateString(undefined, {
+    weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+  }));
+  assert.equal(day['aria-label'], day.title + ': 1h');
+});
+
+test('History keeps the campus visible when the same title occurs in two jobs on a day', async () => {
+  const ext = extension();
+  await H.configure(ext.local, 'enable');
+  await popup(ext, await sheet(ext, 'a', 'Desk', [row(sun, '1 hr')]));
+  const local = ext.data[H.PREFIX + 'north.campus|a'];
+  ext.data[H.PREFIX + 'south.campus|b'] = { ...local, sheet: 'south.campus|b' };
+  const { get } = await popup(ext, null);
+  assert.match(get('day-detail').textContent, /north\.campus 1h/);
+  assert.match(get('day-detail').textContent, /south\.campus 1h/);
+});
+
+test('Payday offers either week of a saved JobX shift even outside any published calendar', async () => {
+  const ext = extension();
+  await H.configure(ext.local, 'enable');
+  await popup(ext, await sheet(ext, 'a', 'Desk', [row('Sunday, December 19, 2027', '1 hr')]));
+  const { field, select } = await payday(ext);
+  assert.deepEqual(field('period').children.slice(1).map(o => o.value), ['2027-12-19', '2027-12-12']);
+  for (const start of ['2027-12-12', '2027-12-19']) {
+    select('period', start);
+    assert.equal(field('estimate').textContent, '1h without a rate');
   }
 });
 
-test('Payday opts in to published work dates in place, keeping manual dates and excluding adjacent shifts', async () => {
+test('Payday saves the chosen two-week window across New Year and excludes adjacent shifts', async () => {
   const ext = extension();
   await H.configure(ext.local, 'enable');
   await popup(ext, await sheet(ext, 'fixture', 'Library', [
@@ -1539,95 +1561,20 @@ test('Payday opts in to published work dates in place, keeping manual dates and 
     row('Sunday, December 20, 2026', '1 hr'),
     row('Saturday, January 2, 2027', '30 mins'),
     row('Sunday, January 3, 2027', '3 hrs'),
-    row('Sunday, December 19, 2027', '4 hrs'),
   ]));
   ext.data.wagesByJob = { library: { hourlyWage: 10 } };
   const before = structuredClone(ext.data);
-  const { field, get, check, select, enter } = await payday(ext);
-  const options = () => field('period').children.slice(1).map(o => o.value);
-  const manual = options();
-  assert.equal(field('calendar').checked, false);
-  assert.ok(manual.includes('2026-12-13'));
-  select('period', '2026-12-13');
-  enter(field('gross'), '30');
-  check();
-  assert.equal(field('save').disabled, false);
-  assert.equal(field('paycheck').textContent, '');
-  check(field('calendar'));
-  assert.deepEqual(options(), ['2027-01-03', '2026-12-20', '2026-12-06']);
-  assert.equal(field('period').value, '');
-  assert.equal(field('save').disabled, true);
-  assert.equal(field('export').disabled, true);
-  assert.equal(field('gross').value, '');
-  assert.equal(field('confirm').checked, false);
-  for (const [start, date, hours] of [
-    ['2026-12-06', '2026-12-25', '2h'],
-    ['2027-01-03', '2027-01-22', '3h'],
-    ['2026-12-20', '2027-01-08', '1h 30m'],
-  ]) {
-    select('period', start);
-    assert.ok(field('paycheck').textContent.includes('Published paycheck date · ' + date));
-    assert.ok(field('estimate').textContent.endsWith(' · ' + hours));
-  }
-  assert.deepEqual(ext.data, before);
+  const { field, select, enter, check } = await payday(ext);
+  select('period', '2026-12-20');
+  assert.equal(field('estimate').textContent, 'Estimated gross $15.00 · 1h 30m');
   enter(field('gross'), '15');
   check();
   ext.confirm = () => true;
   await field('save').events.click();
   const saved = { ...comparison, start: '2026-12-20', end: '2027-01-02', minutes: 90, gross: 1500 };
   assert.deepEqual(ext.data, { ...before, [comparisonKey]: [saved] });
-  check(field('calendar'), false);
-  assert.deepEqual(options(), manual);
-  assert.equal(field('period').value, '2026-12-13');
-  assert.equal(field('paycheck').textContent, '');
-  assert.equal(field('gross').value, '');
-  check(field('calendar'));
-  select('period', '2026-12-20');
-  get('history-tab').events.click();
-  assert.equal(field('calendar').checked, false);
-  assert.equal(field('paycheck').textContent, '');
+  const reviewed = await review(ext);
+  reviewed.select('period', '0');
+  assert.match(reviewed.field('totals').textContent, /1h 30m/);
   assert.deepEqual(ext.data, { ...before, [comparisonKey]: [saved] });
-});
-
-test('Payday with only uncovered shifts offers manual dates without a calendar guess', async () => {
-  const ext = extension();
-  await H.configure(ext.local, 'enable');
-  await popup(ext, await sheet(ext, 'fixture', 'Desk', [row('Sunday, December 19, 2027', '1 hr')]));
-  const { field, check, select } = await payday(ext);
-  check(field('calendar'));
-  assert.equal(field('period').disabled, true);
-  assert.equal(field('period').children.length, 1);
-  assert.match(field('paycheck').textContent, /Uncheck for manual dates/);
-  check(field('calendar'), false);
-  assert.equal(field('period').disabled, false);
-  select('period', '2027-12-19');
-  assert.equal(field('check').hidden, false);
-  assert.equal(field('paycheck').textContent, '');
-});
-
-test('History looks up exact dates only on request, even after shifts are cleared, without rewriting a snapshot', async () => {
-  const ext = extension();
-  ext.data[comparisonKey] = [
-    { ...comparison, start: '2026-12-20', end: '2027-01-02' },
-    { ...comparison, start: '2026-12-13', end: '2026-12-26' },
-    comparison,
-  ];
-  const before = structuredClone(ext.data);
-  const { field, select, panel } = await review(ext);
-  select('period', '0');
-  assert.equal(field('paycheck').textContent, '');
-  field('calendar').checked = true;
-  field('calendar').events.change();
-  assert.match(field('paycheck').textContent, /2027-01-08.*Bank timing may vary/);
-  for (const index of ['1', '2']) {
-    select('period', index);
-    assert.match(field('paycheck').textContent, /No exact work period/);
-    assert.doesNotMatch(field('paycheck').textContent, /2027-01-08/);
-  }
-  select('period', '0');
-  panel.open = false;
-  await panel.events.toggle();
-  assert.equal(field('calendar').checked, false);
-  assert.equal(field('paycheck').textContent, '');
-  assert.deepEqual(ext.data, before);
 });

@@ -59,8 +59,10 @@ function showView(view) {
   }
   if (view === 'payday') payday.open();
   else payday.close();
-  if (view === 'history') activeDay?.scrollIntoView({ block: 'nearest' });
-  else {
+  if (view === 'history') {
+    activeDay?.scrollIntoView({ block: 'nearest' });
+    updateMonthHeading();
+  } else {
     if (selection) resetRestore();
     reconciliation.close();
     planner.open = false;
@@ -208,13 +210,34 @@ function selectDay(button) {
   previousWeek.setAttribute('aria-disabled', String(!weekTarget(selectedDay, -1)));
   nextWeek.setAttribute('aria-disabled', String(!weekTarget(selectedDay, 1)));
   const day = filtered.days.get(selectedDay);
-  const breakdown = day ? [...day.jobs].map(([key, minutes]) => `${jobLabel(key)}: ${hoursLabel(minutes)}`).join(' · ') : 'No saved hours';
+  const entries = day ? [...day.jobs] : [];
+  const titles = entries.map(([key]) => H.jobKey(saved.jobs.get(key).title));
+  const unique = new Set(titles).size === titles.length;
+  const breakdown = entries.map(([key, minutes]) =>
+    `${unique ? saved.jobs.get(key).title : jobLabel(key)} ${hoursLabel(minutes)}`).join(' · ') || 'No saved hours';
   document.getElementById('day-detail').textContent = `${selectedDay} · ${breakdown}`;
   const week = H.weekStart(selectedDay);
   const month = selectedDay.slice(0, 7);
   document.getElementById('period-totals').textContent =
     `Week of ${week}: ${hoursLabel(filtered.weeks.get(week))} · ${month}: ${hoursLabel(filtered.months.get(month))}`;
   renderWeeklyGoal(week);
+}
+
+const monthLabel = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+
+function updateMonthHeading() {
+  if (!grid.clientHeight) return;
+  // Use the centers of the visible rows so a sliver of a clipped week
+  // doesn't add an extra month to the heading.
+  const visible = [...grid.children].filter(button => {
+    const center = button.offsetTop + button.offsetHeight / 2 - grid.scrollTop;
+    return center >= 0 && center < grid.clientHeight;
+  });
+  if (!visible.length) return;
+  const date = button => new Date(button.dataset.day + 'T12:00:00');
+  const heading = document.getElementById('history-month');
+  const text = monthLabel.formatRange(date(visible[0]), date(visible.at(-1)));
+  if (heading.textContent !== text) heading.textContent = text;
 }
 
 function renderHistoryGrid(focus = false) {
@@ -241,11 +264,12 @@ function renderHistoryGrid(focus = false) {
     button.dataset.day = key;
     button.className = `day-cell level-${!minutes ? 0 : minutes < 120 ? 1 : minutes < 240 ? 2 : minutes < 480 ? 3 : 4}`;
     const dateLabel = date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+    button.title = dateLabel;
     button.setAttribute('aria-label', `${dateLabel}: ${hoursLabel(minutes)}`);
     button.setAttribute('aria-pressed', 'false');
     const label = document.createElement('span');
     label.className = 'date';
-    label.textContent = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    label.textContent = String(date.getDate());
     const amount = document.createElement('span');
     amount.className = 'value';
     amount.textContent = minutes ? hoursLabel(minutes) : '—';
@@ -259,13 +283,16 @@ function renderHistoryGrid(focus = false) {
   document.getElementById('history-range').textContent = `${from} – ${H.calendarKey(end)} · ${hoursLabel(visibleMinutes)}`;
   selectDay(choice || grid.lastElementChild);
   revealDay(focus);
+  updateMonthHeading();
 }
 
 function applyFilters() {
   filtered = H.filterHistory(saved, jobScope.value, yearScope.value);
   const { allTime, total, first, last, days, busiest, weeks, year } = filtered;
   document.getElementById('saved-total').textContent = hoursLabel(allTime);
-  document.getElementById('saved-bounds').textContent = first ? `${first} – ${last}` : 'No saved shifts';
+  const dates = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  document.getElementById('saved-bounds').textContent = first ?
+    dates.formatRange(new Date(first + 'T12:00:00'), new Date(last + 'T12:00:00')) : 'No saved shifts';
   document.getElementById('work-days').textContent = days.size || '—';
   document.getElementById('history-summary').textContent = [
     year && `${year}: ${hoursLabel(total)}`,
@@ -291,6 +318,11 @@ async function renderHistory() {
     goalInput.disabled = goalButton.disabled = false;
   }
   saved = H.summarize(all, config.epoch);
+  document.getElementById('history-data').hidden = !saved.days.size;
+  const empty = document.getElementById('history-empty');
+  empty.hidden = !!saved.days.size;
+  empty.textContent = toggle.checked ? 'Open the extension on a timesheet to save your first shifts.' :
+    'Turn on saving, then open the extension on each timesheet you want to keep.';
   plannedWeek = undefined;
   const previous = jobScope.value;
   jobScope.replaceChildren(new Option('All saved jobs', ''));
@@ -306,7 +338,7 @@ async function renderHistory() {
   clearButton.disabled = backupButton.disabled = !saved.days.size;
   const coverage = document.getElementById('coverage');
   coverage.textContent =
-    `${saved.sheetCount} of ${H.MAX_OBSERVATIONS} sheets saved locally across all jobs. A dash means no saved hours.`;
+    `${saved.sheetCount} of ${H.MAX_OBSERVATIONS} sheets saved locally across all jobs.`;
   const retention = document.getElementById('retention-warning');
   retention.textContent = saved.trimmed ?
     'Older sheets have been dropped at the limit. Back up now to keep the sheets still saved.' :
@@ -447,6 +479,7 @@ async function confirmRestore() {
 }
 
 function initHistory() {
+  grid.addEventListener('scroll', updateMonthHeading);
   document.getElementById('payday-tab').addEventListener('click', () => showView('payday'));
   document.getElementById('period-tab').addEventListener('click', () => showView('period'));
   document.getElementById('history-tab').addEventListener('click', () => showView('history'));
@@ -512,10 +545,12 @@ function earnings(days, totalHours) {
   }
   const totalMinutes = Math.round(totalHours * 60);
   const missing = pricedMinutes < totalMinutes;
-  if (!pricedMinutes) return { missing, label: missing ? ' · rate missing' : '' };
+  if (!pricedMinutes) {
+    return { missing, amount: missing ? 'Rate missing' : '—', coverage: '', label: missing ? ' · rate missing' : '' };
+  }
   const amount = formatCurrency(Math.round(centMinutes / 60) / 100);
   const coverage = missing ? ` for ${formatHours(pricedMinutes / 60)} of ${formatHours(totalHours)}` : '';
-  return { missing, label: ` · est ${amount}${coverage}` };
+  return { missing, amount, coverage, label: ` · est ${amount}${coverage}` };
 }
 
 function render(days) {
@@ -529,8 +564,14 @@ function render(days) {
   const today = H.calendarKey(new Date());
 
   const period = earnings(days, total);
-  summaryEl.textContent = `${formatHours(total)} total · ${workedDays} day${workedDays === 1 ? '' : 's'} worked · avg ${formatHours(total / Math.max(workedDays, 1))}/day` +
-    period.label;
+  document.getElementById('total-hours').textContent = formatHours(total);
+  document.getElementById('worked-days').textContent = String(workedDays);
+  document.getElementById('daily-average').textContent = formatHours(total / Math.max(workedDays, 1));
+  const pay = document.getElementById('pay-total');
+  pay.textContent = period.amount;
+  pay.classList.toggle('unpriced', period.missing && !period.coverage);
+  document.getElementById('pay-coverage').textContent = period.coverage.trim();
+  summaryEl.hidden = false;
 
   chartEl.innerHTML = '';
   for (let i = 0; i < days.length; i++) {
@@ -555,8 +596,7 @@ function render(days) {
       <div class="bar-wrap">
         ${segmentsHtml}
       </div>
-      <div class="weekday">${d.weekday}</div>
-      <div class="label">${d.label}</div>
+      <div class="weekday">${d.weekday} ${Number(d.key.slice(-2))}</div>
     `;
     chartEl.appendChild(el);
 
@@ -567,7 +607,8 @@ function render(days) {
       const weekWorked = weekDays.filter(wd => wd.hours > 0).length;
       const weekEl = document.createElement('div');
       weekEl.className = 'week-total';
-      weekEl.innerHTML = `<span class="week-total-hours">${formatHours(weekTotal)}</span> this week` +
+      weekEl.innerHTML = `<span class="week-range">${esc(weekDays[0].label)} – ${esc(d.label)}</span>` +
+        `<span class="week-total-hours">${formatHours(weekTotal)}</span>` +
         (weekWorked > 0 ? ` · ${weekWorked} day${weekWorked === 1 ? '' : 's'}` : '') +
         earnings(weekDays, weekTotal).label;
       chartEl.appendChild(weekEl);
@@ -588,7 +629,7 @@ function esc(str) {
 }
 
 const JOB_COLORS = [
-  '#2563eb', '#e85d04', '#7c3aed', '#059669',
+  '#16836b', '#8974d8', '#db782d', '#3576bc',
   '#db2777', '#ca8a04', '#0891b2', '#dc2626',
 ];
 
@@ -685,15 +726,12 @@ async function showPeriod(resp) {
   const { days, jobSummaries } = mergeTimesheets(resp, timesheets, wagesByJob, resp.tsId);
   const period = render(days);
   renderLegend(jobSummaries);
-  document.getElementById('job-title').textContent = resp.jobTitle && resp.jobTitle !== 'Unknown Job' ? resp.jobTitle : '';
+  document.getElementById('job-title').textContent = !jobSummaries.length && resp.jobTitle && resp.jobTitle !== 'Unknown Job' ? resp.jobTitle : '';
   await renderManagement(timesheets, resp);
   if (resp.cacheError) {
     setStatus(`Pay period could not be saved: ${resp.cacheError}`, true);
   } else if (resp.entries.length) {
-    const count = resp.entries.length;
-    setStatus(`Parsed ${count} entr${count === 1 ? 'y' : 'ies'}` +
-      (jobSummaries.length > 1 ? ` · ${jobSummaries.length} jobs combined` : '') +
-      (period?.missing ? ' · open the popup on your dashboard to sync rates' : '') + '.');
+    setStatus(period?.missing ? 'Open the extension on your dashboard to load missing rates.' : '');
   }
 }
 
@@ -706,7 +744,7 @@ async function main() {
   const url = tab && tab.url ? tab.url.toLowerCase() : '';
 
   if (!tab || !tab.url) {
-    setStatus('Open a timesheet or dashboard page.', true);
+    setStatus('Open a JobX timesheet to see your hours.');
     await renderManagement();
     return;
   }
@@ -718,7 +756,7 @@ async function main() {
         setStatus(resp && resp.error ? `Error: ${resp.error}` : 'No response from page.', true);
         return;
       }
-      summaryEl.textContent = '';
+      summaryEl.hidden = true;
       chartEl.innerHTML = '';
       const jobTitleEl = document.getElementById('job-title');
       if (jobTitleEl) {
@@ -736,7 +774,7 @@ async function main() {
   }
 
   if (!url.includes('tsx_stumanagetimesheet.aspx')) {
-    setStatus('Open a timesheet or dashboard page.', true);
+    setStatus('Open a JobX timesheet to see your hours.');
     await renderManagement();
     return;
   }
