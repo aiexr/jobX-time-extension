@@ -7,8 +7,8 @@ A Chrome and Edge extension that combines your JobX timesheets into one two-week
 <details>
 <summary>History and Payday screenshots</summary>
 
-<img src="docs/screenshots/history.png" width="420" alt="History calendar with hours by day and a breakdown for November 18">
-<img src="docs/screenshots/payday.png" width="420" alt="Payday comparing 35 hours of saved shifts with the gross pay on a sample pay stub">
+<img src="docs/screenshots/history.png" width="420" align="top" alt="History calendar with hours by day and a breakdown for November 18">
+<img src="docs/screenshots/payday.png" width="420" align="top" alt="Payday comparing 35 hours of saved shifts with the gross pay on a sample pay stub">
 
 </details>
 
