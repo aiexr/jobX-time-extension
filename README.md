@@ -29,5 +29,3 @@ A Chrome and Edge extension that combines your JobX timesheets into one two-week
 To keep past shifts, turn on **Save timesheets** in **History**, then open the extension on each timesheet you want to save.
 
 Click a day in **History** to see the full timesheet total. If the dates are unclear, History shows just that week. **Payday** estimates earnings by job for the selected two weeks.
-
-[Testing instructions](tests/README.md)
