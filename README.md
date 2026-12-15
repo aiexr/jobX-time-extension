@@ -92,6 +92,8 @@ node --test tests/history.test.js tests/legacy.test.js
 
 These tests use invented shifts and in-memory storage. They don't open a browser or connect to JobX.
 
+To test the committed extension in a disposable browser profile, run the [offline Chromium check](tests/README.md).
+
 <details>
 <summary>Manual checks</summary>
 
