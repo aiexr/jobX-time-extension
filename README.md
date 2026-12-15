@@ -22,7 +22,7 @@ A Chrome and Edge extension that combines your JobX timesheets into one two-week
 
 ## Usage
 
-1. Open a JobX timesheet on `*.studentemployment.ngwebsolutions.com` and click the extension icon.
+1. Open your JobX timesheet and click the extension icon.
 2. Repeat for each job. **Pay period** combines your hours and shows weekly totals.
 3. For estimated earnings, click the extension icon on your JobX dashboard to load your hourly rates.
 
