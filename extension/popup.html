@@ -39,76 +39,36 @@
       </section>
       <section id="history-view" hidden aria-label="Saved history">
         <div class="capture">
-          <label><input id="capture-toggle" type="checkbox" disabled /> Save observed timesheets</label>
-          <button type="button" id="export-history" disabled>Export CSV</button>
+          <label><input id="capture-toggle" type="checkbox" disabled /> Save timesheets</label>
+          <div class="controls">
+            <select id="job-scope" aria-label="Job"><option value="">All jobs</option></select>
+            <select id="year-scope" aria-label="Year"><option value="">All years</option></select>
+          </div>
         </div>
         <p id="retention-warning" role="status" hidden></p>
         <p id="history-empty" hidden></p>
         <div id="history-data" hidden>
-          <div class="controls">
-            <label for="job-scope">Job</label><select id="job-scope"><option value="">All saved jobs</option></select>
-            <label for="year-scope">Year</label><select id="year-scope"><option value="">All years</option></select>
-          </div>
-          <dl class="metrics">
-            <div><dt>All saved hours</dt><dd id="saved-total"></dd></div>
-            <div><dt>Work days</dt><dd id="work-days"></dd></div>
-            <div><dt>Saved dates</dt><dd id="saved-bounds"></dd></div>
-          </dl>
           <div class="history-nav">
-            <button id="older-days" type="button" aria-label="Previous 12 weeks">← Earlier</button>
-            <div><strong id="history-month"></strong><span id="history-range"></span></div>
-            <button id="newer-days" type="button" aria-label="Next 12 weeks">Later →</button>
+            <button id="older-days" type="button" aria-label="Earlier dates">← Earlier</button>
+            <strong id="history-month"></strong>
+            <button id="newer-days" type="button" aria-label="Later dates">Later →</button>
+          </div>
+          <div class="weekdays" aria-hidden="true">
+            <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
           </div>
           <div id="heatmap" class="heatmap" aria-label="Saved hours by day"></div>
-          <div class="day-detail">
-            <div class="week-nav">
-              <button id="previous-week" type="button" aria-label="Previous week" aria-disabled="true">← Week</button>
-              <button id="next-week" type="button" aria-label="Next week" aria-disabled="true">Week →</button>
-            </div>
-            <div aria-live="polite">
-              <div id="day-detail"></div>
-              <div id="period-totals"></div>
-              <div id="weekly-progress" hidden></div>
-            </div>
+          <div class="day-detail" aria-live="polite">
+            <div class="selection"><strong id="selected-range"></strong><strong id="selected-hours"></strong></div>
+            <div id="day-detail"></div>
+            <div id="weekly-progress" hidden></div>
           </div>
-          <div id="history-summary"></div>
         </div>
-        <details id="reconcile" class="management">
-          <summary>Review saved pay periods</summary>
-          <div id="check-notice" role="status"></div>
-          <div class="controls" id="check-picker" hidden>
-            <label for="check-period">Payday snapshot</label>
-            <select id="check-period"></select>
-          </div>
-          <section id="check-snapshot" hidden aria-label="Saved comparison">
-            <div class="history-summary" id="check-totals"></div>
-            <p id="check-gross"></p>
-            <p id="check-context"></p>
-            <div class="controls" id="check-scope" hidden>
-              <label for="check-job">Job to check</label>
-              <select id="check-job"></select>
-            </div>
-            <p id="check-caution"></p>
-            <section id="check-current" hidden aria-label="Current saved shifts">
-              <strong id="check-hours"></strong>
-              <p id="check-clocks"></p>
-              <div class="plan-fields">
-                <label>Stub hours <input id="check-stub" autocomplete="off" aria-describedby="check-help" /></label>
-                <label>Breaks to exclude (min) <input id="check-breaks" inputmode="numeric" autocomplete="off" aria-describedby="check-help" /></label>
-              </div>
-              <p id="check-help">Breaks affect clock spans only. Saved hours stay unchanged.</p>
-              <div id="check-result" role="status"></div>
-              <strong>Current entries by shift date</strong>
-              <div id="check-days"></div>
-              <div id="check-entries" tabindex="-1">
-                <strong id="check-day"></strong>
-                <ul id="check-list"></ul>
-              </div>
-            </section>
-          </section>
-        </details>
         <details id="week-plan" class="management">
           <summary>Plan this week</summary>
+          <div class="week-nav">
+            <button id="previous-week" type="button" aria-label="Previous week" aria-disabled="true">← Week</button>
+            <button id="next-week" type="button" aria-label="Next week" aria-disabled="true">Week →</button>
+          </div>
           <strong id="plan-week"></strong>
           <p id="plan-warning"></p>
           <div class="plan-fields">
@@ -120,6 +80,15 @@
         </details>
         <details id="history-options" class="management">
           <summary>History options</summary>
+          <div id="history-stats">
+            <dl class="metrics">
+              <div><dt>All saved hours</dt><dd id="saved-total"></dd></div>
+              <div><dt>Work days</dt><dd id="work-days"></dd></div>
+              <div><dt>Saved dates</dt><dd id="saved-bounds"></dd></div>
+            </dl>
+            <div id="period-totals"></div>
+            <div id="history-summary"></div>
+          </div>
           <label><input id="automatic-capture" type="checkbox" aria-describedby="automatic-capture-hint" disabled /> Save timesheets when visited</label>
           <p id="automatic-capture-hint">Saves complete timesheets when you visit them. Reload after editing.</p>
           <form id="goal-form">
@@ -129,6 +98,7 @@
             <div id="goal-status" role="status"></div>
             <p id="goal-help">Leave blank and save to turn off.</p>
           </form>
+          <button type="button" id="export-history" disabled>Export daily totals (CSV)</button>
           <button type="button" id="export-history-weeks" aria-describedby="export-weeks-hint" disabled>Export weekly totals (CSV)</button>
           <p id="export-weeks-hint">Dates and totals for the selected job and year.</p>
           <p>Keep backups private. They include IDs, job titles and shift times for all saved jobs.</p>
@@ -138,52 +108,38 @@
           <div id="restore-status" role="status"></div>
           <button type="button" id="restore-confirm" hidden disabled>Confirm restore</button>
           <button type="button" id="restore-cancel" hidden>Cancel</button>
+          <div id="payday-feedback" role="status"></div>
+          <details id="payday-saved" hidden>
+            <summary id="payday-count">Saved comparisons</summary>
+            <p>Saved comparisons stay in this browser even if you clear History.</p>
+            <div id="payday-list"></div>
+            <button type="button" id="payday-clear" class="clear">Clear all comparisons</button>
+          </details>
           <div class="storage">
             <small id="coverage"></small>
             <button type="button" id="clear-history" class="clear" disabled>Clear history</button>
           </div>
         </details>
       </section>
-      <section id="payday-view" hidden aria-label="Check gross pay">
+      <section id="payday-view" hidden aria-label="Estimated earnings">
         <div class="filters">
-          <div>
-            <label for="payday-period">Dates on pay stub</label>
-            <select id="payday-period" disabled></select>
-          </div>
-          <div>
-            <label for="payday-job">Job</label>
-            <select id="payday-job" disabled></select>
-          </div>
+          <select id="payday-period" aria-label="Pay period" disabled></select>
+          <select id="payday-job" aria-label="Job" disabled></select>
         </div>
         <p id="payday-notice" role="status"></p>
         <div id="payday-check" hidden>
-          <div class="history-summary" id="payday-estimate"></div>
+          <div role="status" id="payday-estimate"></div>
           <p id="payday-overlap" hidden>Check for duplicate shifts. Your selection won’t change History.</p>
           <div id="payday-rows"></div>
           <label id="payday-review" hidden><input id="payday-reviewed" type="checkbox" /> I checked which overlapping shifts to include.</label>
-          <div class="controls">
-            <label for="payday-gross">Gross pay on stub ($)</label>
-            <input id="payday-gross" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" />
-          </div>
-          <label><input id="payday-confirm" type="checkbox" /> These shifts and rates match the work on my stub.</label>
-          <div id="payday-result" role="status"></div>
-          <button type="button" id="payday-save" disabled>Save comparison</button>
           <button type="button" id="payday-export">Export CSV</button>
         </div>
-        <div id="payday-feedback" role="status"></div>
-        <details id="payday-saved" hidden>
-          <summary id="payday-count">Saved comparisons</summary>
-          <p>Saved comparisons stay in this browser even if you clear History.</p>
-          <div id="payday-list"></div>
-          <button type="button" id="payday-clear" class="clear">Clear all comparisons</button>
-        </details>
       </section>
     </main>
     <footer role="status"><div id="history-status" class="status"></div><div id="status" class="status"></div></footer>
     <script src="history.js"></script>
     <script src="comparisons.js"></script>
     <script src="payday.js"></script>
-    <script src="reconciliation.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

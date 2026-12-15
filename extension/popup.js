@@ -4,8 +4,7 @@ const statusEl = document.getElementById('status');
 
 const H = JobXHistory;
 const storage = chrome.storage.local;
-const payday = initPayday(H, storage, formatHours, formatCurrency, downloadFile);
-const reconciliation = initReconciliation(H, storage, formatHours, formatCurrency);
+const payday = initPayday(H, storage, formatHours, formatCurrency, downloadFile, formatDateRange);
 const grid = document.getElementById('heatmap');
 const previousWeek = document.getElementById('previous-week');
 const nextWeek = document.getElementById('next-week');
@@ -57,14 +56,14 @@ function showView(view) {
     if (name === view) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
-  if (view === 'payday') payday.open();
+  if (view === 'payday') payday.open(selectedDay && filtered.periods.get(H.weekStart(selectedDay)));
   else payday.close();
   if (view === 'history') {
-    activeDay?.scrollIntoView({ block: 'nearest' });
+    revealRange();
     updateMonthHeading();
   } else {
     if (selection) resetRestore();
-    reconciliation.close();
+    document.getElementById('payday-saved').open = false;
     planner.open = false;
     resetPlan();
   }
@@ -171,9 +170,15 @@ function weekTarget(key, step) {
   return H.weekStart(target) === H.weekStart(bound) ? bound : '';
 }
 
-function revealDay(focus) {
-  if (focus) activeDay.focus();
-  else activeDay.scrollIntoView({ block: 'nearest' });
+function revealRange() {
+  if (!grid.clientHeight) return;
+  const cells = grid.querySelectorAll('.in-range');
+  if (!cells.length) return;
+  const top = cells[0].offsetTop - 5;
+  const last = cells[cells.length - 1];
+  const bottom = last.offsetTop + last.offsetHeight + 5;
+  if (top < grid.scrollTop) grid.scrollTop = top;
+  else if (bottom > grid.scrollTop + grid.clientHeight) grid.scrollTop = bottom - grid.clientHeight;
 }
 
 function moveWeek(key, step, focus = false) {
@@ -182,7 +187,7 @@ function moveWeek(key, step, focus = false) {
   for (const button of grid.children) {
     if (button.dataset.day !== target) continue;
     selectDay(button);
-    revealDay(focus);
+    if (focus) button.focus();
     return;
   }
   historyOffset -= step;
@@ -195,6 +200,39 @@ function weekKey(event) {
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
   event.preventDefault();
   moveWeek(event.currentTarget.dataset.day, event.key === 'ArrowUp' ? -1 : 1, true);
+}
+
+const rangeLabel = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const dayLabel = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+const localDate = key => new Date(key + 'T12:00:00');
+
+function formatDateRange(first, last) {
+  return rangeLabel.formatRange(localDate(first), localDate(last));
+}
+
+function selectRange(week) {
+  const period = filtered.periods.get(week);
+  const start = period || week;
+  const end = H.addDays(start, period ? 13 : 6);
+  let first, last, minutes = 0;
+  for (const cell of grid.children) {
+    const key = cell.dataset.day;
+    const included = key >= start && key <= end;
+    cell.classList.toggle('in-range', included);
+    if (included) {
+      first ||= cell;
+      last = cell;
+      minutes += filtered.days.get(key)?.minutes || 0;
+      cell.setAttribute('aria-describedby', 'selected-range selected-hours');
+    } else cell.removeAttribute('aria-describedby');
+  }
+  // Use the visible dates for partial weeks at a year filter boundary.
+  grid.style.setProperty('--from', first.dataset.row);
+  grid.style.setProperty('--to', Number(last.dataset.row) + 1);
+  const dates = formatDateRange(first.dataset.day, last.dataset.day);
+  document.getElementById('selected-range').textContent = dates;
+  document.getElementById('selected-hours').textContent = formatHours(minutes / 60);
+  revealRange();
 }
 
 function selectDay(button) {
@@ -215,8 +253,9 @@ function selectDay(button) {
   const unique = new Set(titles).size === titles.length;
   const breakdown = entries.map(([key, minutes]) =>
     `${unique ? saved.jobs.get(key).title : jobLabel(key)} ${hoursLabel(minutes)}`).join(' · ') || 'No saved hours';
-  document.getElementById('day-detail').textContent = `${selectedDay} · ${breakdown}`;
+  document.getElementById('day-detail').textContent = `${dayLabel.format(localDate(selectedDay))} · ${breakdown}`;
   const week = H.weekStart(selectedDay);
+  selectRange(week);
   const month = selectedDay.slice(0, 7);
   document.getElementById('period-totals').textContent =
     `Week of ${week}: ${hoursLabel(filtered.weeks.get(week))} · ${month}: ${hoursLabel(filtered.months.get(month))}`;
@@ -234,7 +273,7 @@ function updateMonthHeading() {
     return center >= 0 && center < grid.clientHeight;
   });
   if (!visible.length) return;
-  const date = button => new Date(button.dataset.day + 'T12:00:00');
+  const date = button => localDate(button.dataset.day);
   const heading = document.getElementById('history-month');
   const text = monthLabel.formatRange(date(visible[0]), date(visible.at(-1)));
   if (heading.textContent !== text) heading.textContent = text;
@@ -244,24 +283,31 @@ function renderHistoryGrid(focus = false) {
   const { days, year, firstDay, lastDay } = filtered;
   grid.replaceChildren();
   activeDay = null;
-  const end = new Date(`${lastDay || (year ? year + '-12-31' : H.calendarKey(new Date()))}T12:00:00`);
-  end.setDate(end.getDate() - historyOffset * 84);
-  const start = new Date(end);
-  start.setDate(start.getDate() - 83);
-  const first = H.calendarKey(start);
+  const latest = H.weekStart(lastDay || (year ? year + '-12-31' : H.calendarKey(new Date())));
+  // Keep a timesheet together even at a page boundary. Adjacent pages
+  // share the same cut so a shifted week is neither lost nor duplicated.
+  const after = H.addDays(latest, filtered.periods.get(latest) === latest ? 14 : 7);
+  function boundary(offset) {
+    const week = H.addDays(after, -84 * offset);
+    return filtered.periods.get(week) || week;
+  }
+  const first = boundary(historyOffset + 1);
+  const limit = boundary(historyOffset);
   document.getElementById('newer-days').disabled = historyOffset === 0;
   document.getElementById('older-days').disabled = !firstDay || first <= firstDay;
-  let visibleMinutes = 0;
   let choice;
-  const date = new Date(start);
-  for (let i = 0; i < 84; i++, date.setDate(date.getDate() + 1)) {
+  const date = localDate(first);
+  let row = 0;
+  for (; H.calendarKey(date) < limit; date.setDate(date.getDate() + 1)) {
     const key = H.calendarKey(date);
     if (year && !key.startsWith(year)) continue;
+    if (!row || date.getDay() === 0) row++;
     const minutes = days.get(key)?.minutes || 0;
-    visibleMinutes += minutes;
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.day = key;
+    button.dataset.row = row;
+    button.style.gridColumnStart = date.getDay() + 1;
     button.className = `day-cell level-${!minutes ? 0 : minutes < 120 ? 1 : minutes < 240 ? 2 : minutes < 480 ? 3 : 4}`;
     const dateLabel = date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
     button.title = dateLabel;
@@ -272,17 +318,15 @@ function renderHistoryGrid(focus = false) {
     label.textContent = String(date.getDate());
     const amount = document.createElement('span');
     amount.className = 'value';
-    amount.textContent = minutes ? hoursLabel(minutes) : '—';
+    amount.textContent = minutes ? hoursLabel(minutes) : '';
     button.append(label, amount);
     button.addEventListener('click', () => selectDay(button));
     button.addEventListener('keydown', weekKey);
     grid.append(button);
     if (key === selectedDay || (choice?.dataset.day !== selectedDay && minutes)) choice = button;
   }
-  const from = grid.firstElementChild.dataset.day;
-  document.getElementById('history-range').textContent = `${from} – ${H.calendarKey(end)} · ${hoursLabel(visibleMinutes)}`;
   selectDay(choice || grid.lastElementChild);
-  revealDay(focus);
+  if (focus) activeDay.focus();
   updateMonthHeading();
 }
 
@@ -290,9 +334,7 @@ function applyFilters() {
   filtered = H.filterHistory(saved, jobScope.value, yearScope.value);
   const { allTime, total, first, last, days, busiest, weeks, year } = filtered;
   document.getElementById('saved-total').textContent = hoursLabel(allTime);
-  const dates = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-  document.getElementById('saved-bounds').textContent = first ?
-    dates.formatRange(new Date(first + 'T12:00:00'), new Date(last + 'T12:00:00')) : 'No saved shifts';
+  document.getElementById('saved-bounds').textContent = first ? formatDateRange(first, last) : 'No saved shifts';
   document.getElementById('work-days').textContent = days.size || '—';
   document.getElementById('history-summary').textContent = [
     year && `${year}: ${hoursLabel(total)}`,
@@ -304,10 +346,63 @@ function applyFilters() {
   renderHistoryGrid();
 }
 
+// Existing comparisons stay accessible for removal in History options.
+// The estimate view never asks for, displays or saves pay-stub amounts.
+function renderSavedComparisons(records) {
+  const el = name => document.getElementById('payday-' + name);
+  const snapshots = JobXComparisons.read(records);
+  const list = el('list');
+  list.replaceChildren();
+  el('saved').hidden = snapshots?.length === 0;
+  if (el('saved').hidden) return;
+  el('count').textContent = snapshots === null ? 'Saved comparisons unreadable' :
+    'Saved comparisons (' + snapshots.length + ')';
+  el('clear').onclick = () => remove();
+  if (!snapshots) return;
+  const money = cents => formatCurrency(cents / 100);
+  for (const row of [...snapshots].sort((a, b) => b.start.localeCompare(a.start))) {
+    const section = document.createElement('section');
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.classList.add('clear');
+    del.textContent = 'Delete';
+    const dates = row.start + ' – ' + row.end;
+    del.setAttribute('aria-label', 'Delete ' + dates + ' comparison, gross ' + money(row.gross));
+    del.addEventListener('click', () => remove(row));
+    const heading = document.createElement('strong');
+    heading.textContent = dates;
+    const delta = row.gross - row.estimate;
+    const totals = document.createElement('div');
+    totals.textContent = 'Gross ' + money(row.gross) + ' · Estimate ' + money(row.estimate) +
+      ' · Difference ' + (delta < 0 ? '−' : delta > 0 ? '+' : '') + money(Math.abs(delta));
+    const detail = document.createElement('p');
+    detail.textContent = formatHours(row.minutes / 60) + (row.oneJob ? ' · One job' : ' · All saved jobs') +
+      (row.overlaps ? ' · Overlaps reviewed' : '') + (row.trimmed ? ' · History trimmed' : '');
+    section.append(del, heading, totals, detail);
+    list.append(section);
+  }
+
+  async function remove(row) {
+    const prompt = row ? 'Delete the saved comparison for ' + row.start + ', gross ' + money(row.gross) + '?' :
+      'Delete all saved comparisons in this browser profile? History won’t change.';
+    if (!window.confirm(prompt)) return;
+    const feedback = el('feedback');
+    feedback.textContent = '';
+    try {
+      const change = row ? { action: 'delete', row } : { action: 'clear', expected: snapshots };
+      await write({ type: 'EDIT_PAYDAY_COMPARISONS', confirmed: true, ...change });
+      renderSavedComparisons(await storage.get(JobXComparisons.KEY));
+    } catch {
+      feedback.textContent = 'Could not confirm deletion. Reopen the popup to check saved comparisons.';
+    }
+  }
+}
+
 async function renderHistory() {
   const revision = ++historyRevision;
   const all = await storage.get(null);
   if (revision !== historyRevision) return;
+  renderSavedComparisons(all);
   const config = all[H.SETTINGS] || {};
   toggle.checked = config.enabled === true;
   automaticToggle.checked = toggle.checked && config.automatic === true;
@@ -319,22 +414,25 @@ async function renderHistory() {
   }
   saved = H.summarize(all, config.epoch);
   document.getElementById('history-data').hidden = !saved.days.size;
+  document.getElementById('history-stats').hidden = !saved.days.size;
   const empty = document.getElementById('history-empty');
   empty.hidden = !!saved.days.size;
   empty.textContent = toggle.checked ? 'Open the extension on a timesheet to save your first shifts.' :
     'Turn on saving, then open the extension on each timesheet you want to keep.';
   plannedWeek = undefined;
   const previous = jobScope.value;
-  jobScope.replaceChildren(new Option('All saved jobs', ''));
+  jobScope.hidden = saved.jobs.size < 2;
+  jobScope.replaceChildren(new Option('All jobs', ''));
   for (const key of [...saved.jobs.keys()].sort((a, b) => jobLabel(a).localeCompare(jobLabel(b)))) {
     jobScope.add(new Option(jobLabel(key), key));
   }
-  jobScope.value = saved.jobs.has(previous) ? previous : '';
+  jobScope.value = !jobScope.hidden && saved.jobs.has(previous) ? previous : '';
   const year = yearScope.value;
   const years = new Set([...saved.days.keys()].map(key => key.slice(0, 4)));
+  yearScope.hidden = years.size < 2;
   yearScope.replaceChildren(new Option('All years', ''));
   for (const value of [...years].sort().reverse()) yearScope.add(new Option(value, value));
-  yearScope.value = years.has(year) ? year : '';
+  yearScope.value = !yearScope.hidden && years.has(year) ? year : '';
   clearButton.disabled = backupButton.disabled = !saved.days.size;
   const coverage = document.getElementById('coverage');
   coverage.textContent =

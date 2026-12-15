@@ -7,8 +7,8 @@ A Chrome and Edge extension that combines your JobX timesheets into one two-week
 <details>
 <summary>History and Payday screenshots</summary>
 
-<img src="docs/screenshots/history.png" width="420" align="top" alt="History calendar with hours by day and a breakdown for November 18">
-<img src="docs/screenshots/payday.png" width="420" align="top" alt="Payday comparing 35 hours of saved shifts with the gross pay on a sample pay stub">
+<img src="docs/screenshots/history.png" width="420" align="top" alt="History with November 8–21 selected and 35 hours across both weeks">
+<img src="docs/screenshots/payday.png" width="420" align="top" alt="Payday estimating $605 for 35 hours across two jobs">
 
 </details>
 
@@ -26,8 +26,8 @@ A Chrome and Edge extension that combines your JobX timesheets into one two-week
 2. Repeat for each job. **Pay period** combines your hours and shows weekly totals.
 3. For estimated earnings, click the extension icon on your JobX dashboard to load your hourly rates.
 
-To keep past shifts, turn on **Save observed timesheets** in **History**, then open the extension on each timesheet you want to save.
+To keep past shifts, turn on **Save timesheets** in **History**, then open the extension on each timesheet you want to save.
 
-In **Payday**, choose the dates on your pay stub to compare your estimated earnings with your gross pay.
+Click a day in **History** to see its timesheet total. Open **Payday** to see estimated earnings by job.
 
 [Testing instructions](tests/README.md)

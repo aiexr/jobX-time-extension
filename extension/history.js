@@ -93,7 +93,13 @@
       seen.add(key);
       shifts.push({ id, dateKey: day, minutes });
     }
-    return { sheet, job, jobTitle: normalize(input.jobTitle), hireId: normalize(input.hireId), shifts };
+    const observation = { sheet, job, jobTitle: normalize(input.jobTitle), hireId: normalize(input.hireId), shifts };
+    const start = localDay(input.confirmedStart);
+    if (start && start === weekStart(start)) {
+      const end = addDays(start, 13);
+      if (shifts.every(row => row.dateKey >= start && row.dateKey <= end)) observation.confirmedStart = start;
+    }
+    return observation;
   }
 
   function latest(records, epoch) {
@@ -120,6 +126,7 @@
   function summarizeSheets(sheets) {
     const days = new Map();
     const jobs = new Map();
+    const periods = [];
     const shifts = [];
     const seen = new Map();
     // Newest sheet wins if the same shift is also listed on a related sheet.
@@ -128,6 +135,12 @@
       const sheet = record.sheet.slice(host.length + 1);
       const hire = record.hireId || '';
       const job = JSON.stringify([host, jobKey(record.jobTitle), hire]);
+      // Older sheets and v1 backups have no heading. Only two consecutive
+      // weeks on the same sheet uniquely determine a fortnight.
+      const weeks = [...new Set(record.shifts.map(row => weekStart(row.dateKey)))].sort();
+      const start = record.confirmedStart ||
+        (weeks.length === 2 && addDays(weeks[0], 7) === weeks[1] && weeks[0]);
+      if (start) periods.push({ job, start });
       for (const shift of record.shifts) {
         const clock = clockKey(shift);
         const id = `${job}|${shift.dateKey}|${clock}`;
@@ -147,7 +160,7 @@
         days.set(shift.dateKey, day);
       }
     }
-    return { days, jobs, shifts, shiftCount: seen.size };
+    return { days, jobs, periods, shifts, shiftCount: seen.size };
   }
 
   function calendarKey(date) {
@@ -160,10 +173,27 @@
     return calendarKey(date);
   }
 
+  function addDays(key, count) {
+    const date = new Date(key + 'T12:00:00');
+    date.setDate(date.getDate() + count);
+    return calendarKey(date);
+  }
+
   function filterHistory(data, scope = '', year = '') {
     const days = new Map();
     const weeks = new Map();
     const months = new Map();
+    const periods = new Map();
+    for (const { job, start } of data.periods || []) {
+      if (scope && scope !== job) continue;
+      for (const week of [start, addDays(start, 7)]) {
+        // Different jobs can have different pay cycles.
+        periods.set(week, periods.has(week) && periods.get(week) !== start ? null : start);
+      }
+    }
+    for (const [week, start] of periods) {
+      if (!start || periods.get(start) !== start || periods.get(addDays(start, 7)) !== start) periods.delete(week);
+    }
     let allTime = 0, total = 0, first = '', last = '', busiest = '';
     let firstDay = '', lastDay = '';
     for (const [key, day] of data.days) {
@@ -185,7 +215,7 @@
     for (const [week, minutes] of weeks) {
       if (!busiest || minutes > weeks.get(busiest) || (minutes === weeks.get(busiest) && week < busiest)) busiest = week;
     }
-    return { days, jobs: data.jobs, year, allTime, total, first, last, firstDay, lastDay, weeks, months, busiest };
+    return { days, jobs: data.jobs, year, allTime, total, first, last, firstDay, lastDay, periods, weeks, months, busiest };
   }
 
   function csvCell(value) {
@@ -424,6 +454,7 @@
       const key = PREFIX + observation.sheet;
       const current = all[key];
       if (automatic && current?.epoch === config.epoch && current.jobTitle === observation.jobTitle &&
+          current.confirmedStart === observation.confirmedStart &&
           current.hireId === observation.hireId && Array.isArray(current.shifts) && current.shifts.length === observation.shifts.length &&
           current.shifts.every((row, i) => {
             const next = observation.shifts[i];
@@ -482,7 +513,7 @@
   root.JobXHistory = {
     PREFIX, SETTINGS, RETENTION, WEEKLY_GOAL, MAX_OBSERVATIONS, MAX_SHIFTS, MAX_BACKUP_BYTES,
     validGoalMinutes, parseGoalHours, saveWeeklyGoal,
-    localDay, calendarKey, weekStart, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV, toWeeklyCSV, paydayRows, paydayCSV,
+    localDay, calendarKey, weekStart, addDays, jobKey, sheetKey, cleanObservation, summarize, filterHistory, toCSV, toWeeklyCSV, paydayRows, paydayCSV,
     backupJSON, previewRestore, restore, capture, configure, enqueueWrite,
   };
   if (typeof module !== 'undefined') module.exports = root.JobXHistory;

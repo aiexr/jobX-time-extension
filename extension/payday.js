@@ -1,13 +1,10 @@
 // This popup-only view reads saved observations, never the rolling chart.
-// Rate corrections are transient. Only a confirmed aggregate comparison can be saved.
-function initPayday(history, storage, formatHours, formatCurrency, downloadFile) {
+// Rate corrections only apply while viewing this estimate.
+function initPayday(history, storage, formatHours, formatCurrency, downloadFile, formatDateRange) {
   const el = name => document.getElementById('payday-' + name);
   const period = el('period');
   const scope = el('job');
-  const gross = el('gross');
-  const confirm = el('confirm');
   const reviewed = el('reviewed');
-  const output = el('result');
   const notice = el('notice');
   const exportButton = el('export');
   let revision = 0;
@@ -16,113 +13,15 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
   const inputs = new Map();
   const rates = new Map();
 
-  function offset(key, days) {
-    const date = new Date(key + 'T12:00:00');
-    date.setDate(date.getDate() + days);
-    return history.calendarKey(date);
-  }
-
   // Decimal strings only. At most 160 × 150 shifts of 1440 minutes,
   // so even a six-digit rate in cents times all minutes is a safe integer.
-  function cents(value, digits) {
+  function cents(value) {
     const match = value.trim().match(/^(\d+)(?:\.(\d{1,2}))?$/);
-    if (!match || match[1].length > digits) return null;
+    if (!match || match[1].length > 6) return null;
     return Number(match[1]) * 100 + Number((match[2] || '').padEnd(2, '0'));
   }
 
   const money = amount => formatCurrency(amount / 100);
-
-  const comparisons = JobXComparisons;
-  const save = el('save');
-  const clear = el('clear');
-  const feedback = el('feedback');
-  let snapshots, candidate, editing = false, readVersion = 0;
-
-  function updateSave() {
-    const duplicate = candidate && snapshots?.some(row => comparisons.same(row, candidate));
-    const full = snapshots?.length >= comparisons.LIMIT;
-    save.disabled = editing || !snapshots || !candidate || !!duplicate || full;
-    save.textContent = duplicate ? 'Comparison saved' : full ? 'Saved list full' : 'Save comparison';
-  }
-
-  function renderSaved() {
-    const list = el('list');
-    list.replaceChildren();
-    updateSave();
-    el('saved').hidden = snapshots === undefined || snapshots?.length === 0;
-    if (el('saved').hidden) return;
-    clear.disabled = editing;
-    el('count').textContent = snapshots === null ? 'Saved comparisons unreadable' :
-      'Saved comparisons (' + snapshots.length + ')';
-    if (snapshots === null) return;
-    for (const row of [...snapshots].sort((a, b) => b.start.localeCompare(a.start))) {
-      const section = document.createElement('section');
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.classList.add('clear');
-      del.disabled = editing;
-      del.textContent = 'Delete';
-      const dates = row.start + ' – ' + row.end;
-      del.setAttribute('aria-label', 'Delete ' + dates + ' comparison, gross ' + money(row.gross));
-      del.addEventListener('click', () => edit('delete', row));
-      const heading = document.createElement('strong');
-      heading.textContent = dates;
-      const delta = row.gross - row.estimate;
-      const totals = document.createElement('div');
-      totals.textContent = 'Gross ' + money(row.gross) + ' · Estimate ' + money(row.estimate) +
-        ' · Difference ' + (delta < 0 ? '−' : delta > 0 ? '+' : '') + money(Math.abs(delta));
-      const detail = document.createElement('p');
-      detail.textContent = formatHours(row.minutes / 60) + (row.oneJob ? ' · One job' : ' · All saved jobs') +
-        (row.overlaps ? ' · Overlaps reviewed' : '') + (row.trimmed ? ' · History trimmed' : '');
-      section.append(del, heading, totals, detail);
-      list.append(section);
-    }
-  }
-
-  async function loadSaved() {
-    const version = ++readVersion;
-    try {
-      const records = await storage.get(comparisons.KEY);
-      if (version !== readVersion) return;
-      snapshots = comparisons.read(records);
-    } catch {
-      if (version !== readVersion) return;
-      snapshots = undefined;
-      feedback.textContent = 'Could not read saved comparisons. Reopen Payday to retry.';
-    }
-    renderSaved();
-  }
-
-  async function edit(action, row) {
-    if (editing || snapshots === undefined) return;
-    const prompt = action === 'clear' ? 'Delete all saved comparisons in this browser profile? History won’t change.' :
-      action === 'delete' ? 'Delete this comparison for ' + row.start + ', gross ' + money(row.gross) + '?' :
-      'Save ' + row.start + ' – ' + row.end + ', gross ' + money(row.gross) + ', estimate ' +
-      money(row.estimate) + ' and ' + formatHours(row.minutes / 60) + ' in this browser profile? ' +
-      'Also saves whether you filtered to one job, reviewed overlaps or had trimmed history. Anyone using this profile can see it.';
-    if (!window.confirm(prompt)) return;
-    const current = revision;
-    editing = true;
-    renderSaved();
-    feedback.textContent = '';
-    try {
-      const data = action === 'clear' ? { expected: snapshots } : { row };
-      const result = await chrome.runtime.sendMessage({ type: 'EDIT_PAYDAY_COMPARISONS', action, confirmed: true, ...data });
-      if (!result?.ok) throw new Error();
-      if (current === revision) feedback.textContent = action === 'save' ? 'Comparison saved for ' + row.start + ' – ' + row.end + '.' :
-        action === 'delete' ? 'Comparison deleted.' : 'Comparisons cleared.';
-    } catch {
-      if (current === revision) feedback.textContent = 'Could not confirm that change. Check saved comparisons before retrying.';
-    } finally {
-      editing = false;
-      if (!el('view').hidden) await loadSaved();
-    }
-  }
-
-  save.addEventListener('click', () => {
-    if (!save.disabled && candidate) return edit('save', candidate);
-  });
-  clear.addEventListener('click', () => edit('clear'));
 
   function updateSelection() {
     for (const entry of inputs.values()) {
@@ -135,13 +34,11 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
       entry.duration += row.minutes;
       entry.count++;
     }
-    reviewed.checked = confirm.checked = false;
-    compare();
+    reviewed.checked = false;
+    updateEstimate();
   }
 
-  function compare() {
-    candidate = null;
-    feedback.textContent = '';
+  function updateEstimate() {
     let minutes = 0, missing = 0, centMinutes = 0;
     for (const [job, { input, summary, duration, count }] of inputs) {
       input.disabled = count === 0;
@@ -150,7 +47,7 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
         summary.textContent = 'No shifts selected';
         continue;
       }
-      const rate = cents(input.value, 6);
+      const rate = cents(input.value);
       rates.set(job, rate);
       minutes += duration;
       const hint = input.value.trim() ? 'check rate' : 'rate missing';
@@ -171,36 +68,14 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
     if (!minutes) el('estimate').textContent = 'No shifts selected';
     else if (pending) el('estimate').textContent = 'Review · ' + el('estimate').textContent;
     exportButton.disabled = !minutes || pending;
-    confirm.disabled = exportButton.disabled || missing > 0;
-    if (confirm.disabled) confirm.checked = false;
-    const actual = cents(gross.value, 10);
-    gross.setAttribute('aria-invalid', String(actual === null && !!gross.value.trim()));
-    if (!minutes) output.textContent = 'Select at least one shift.';
-    else if (pending) output.textContent = 'Review overlapping shifts before comparing or exporting.';
-    else if (missing) output.textContent = 'Enter a valid hourly rate for each job to compare.';
-    else if (!gross.value.trim()) output.textContent = '';
-    else if (actual === null) output.textContent = 'Use dollars and cents, like 126.75.';
-    else if (!confirm.checked) output.textContent = 'Confirm the shifts and rates before comparing.';
-    else {
-      candidate = { start: period.value, end: offset(period.value, 13), gross: actual, estimate, minutes,
-        oneJob: !!scope.value, overlaps: !el('review').hidden, trimmed: saved.trimmed };
-      const diff = actual - estimate;
-      output.textContent = diff === 0 ? 'Gross matches the estimate.' :
-        'Gross is ' + money(Math.abs(diff)) + (diff > 0 ? ' above' : ' below') + ' the estimate.';
-    }
-    updateSave();
   }
 
   function reset() {
-    candidate = null;
-    feedback.textContent = '';
-    updateSave();
-    gross.value = '';
-    reviewed.checked = confirm.checked = false;
+    reviewed.checked = false;
     el('overlap').hidden = el('review').hidden = true;
     exportButton.disabled = true;
-    output.textContent = '';
     el('check').hidden = true;
+    el('estimate').textContent = '';
     el('rows').replaceChildren();
     rows = [];
     inputs.clear();
@@ -212,7 +87,7 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
     notice.textContent = '';
     const start = period.value;
     if (!start) return;
-    const end = offset(start, 13);
+    const end = history.addDays(start, 13);
     rows = history.paydayRows(saved.shifts.filter(s =>
       s.day >= start && s.day <= end && (!scope.value || s.job === scope.value)));
     if (!rows.length) {
@@ -242,7 +117,7 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
         input.autocomplete = 'off';
         input.spellcheck = false;
         if (Number.isFinite(wage) && wage >= 0 && Number(wage.toFixed(2)) === wage) input.value = wage.toFixed(2);
-        input.addEventListener('input', () => { confirm.checked = false; compare(); });
+        input.addEventListener('input', updateEstimate);
         label.append(input);
         const details = document.createElement('details');
         details.open = !input.value;
@@ -285,15 +160,12 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
     return [title, hire, host.replace(/\.studentemployment\.ngwebsolutions\.com$/, '')].filter(Boolean).join(' · ');
   }
 
-  async function open() {
+  async function open(preferredStart) {
     const current = ++revision;
-    snapshots = undefined;
     reset();
-    renderSaved();
-    loadSaved();
     period.disabled = scope.disabled = true;
     period.replaceChildren(new Option('Choose a two-week period', ''));
-    scope.replaceChildren(new Option('All saved jobs', ''));
+    scope.replaceChildren(new Option('All jobs', ''));
     notice.textContent = 'Loading saved shifts…';
     try {
       const records = await storage.get(null);
@@ -304,20 +176,27 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
         notice.textContent = 'Save a timesheet in History first.';
         return;
       }
-      // History stores dates, not pay-period boundaries. A saved shift
-      // could be from either week. Let the user match their actual stub.
+      // Older sheets may have no heading. A shift can fall in either week.
       const starts = new Set();
+      const periods = history.filterHistory(saved).periods;
       for (const day of saved.days.keys()) {
         const sunday = history.weekStart(day);
-        starts.add(sunday);
-        starts.add(offset(sunday, -7));
+        if (periods.has(sunday)) starts.add(periods.get(sunday));
+        else {
+          starts.add(sunday);
+          starts.add(history.addDays(sunday, -7));
+        }
       }
       for (const start of [...starts].sort().reverse()) {
-        period.add(new Option(start + ' – ' + offset(start, 13), start));
+        period.add(new Option(formatDateRange(start, history.addDays(start, 13)), start));
       }
       for (const job of saved.jobs.keys()) scope.add(new Option(jobName(job), job));
       period.disabled = scope.disabled = false;
       notice.textContent = '';
+      if (starts.has(preferredStart)) {
+        period.value = preferredStart;
+        select();
+      }
     } catch {
       if (current === revision) notice.textContent = 'Could not read saved shifts. Reopen Payday to try again.';
     }
@@ -325,27 +204,20 @@ function initPayday(history, storage, formatHours, formatCurrency, downloadFile)
 
   period.addEventListener('change', select);
   scope.addEventListener('change', select);
-  gross.addEventListener('input', compare);
-  confirm.addEventListener('change', compare);
-  reviewed.addEventListener('change', compare);
+  reviewed.addEventListener('change', updateEstimate);
   exportButton.addEventListener('click', () => {
     if (exportButton.disabled || !rows.length) return;
     const csv = history.paydayCSV(rows.filter(row => row.included), saved.jobs, rates);
     downloadFile(new Blob([csv], { type: 'text/csv;charset=utf-8' }), 'jobx-shifts-' + period.value + '.csv');
   });
-  // An automatically captured correction must not leave a stale match open.
+  // An automatically captured correction must not leave a stale estimate open.
   chrome.storage.onChanged?.addListener((changes, area) => {
     if (area !== 'local' || el('view').hidden) return;
-    if (Object.hasOwn(changes, comparisons.KEY)) loadSaved();
     if (Object.keys(changes).some(key => key.startsWith(history.PREFIX) ||
         [history.SETTINGS, history.RETENTION, 'wagesByJob'].includes(key))) open();
   });
   return { open, close() {
     revision++;
-    readVersion++;
-    snapshots = undefined;
-    el('saved').open = false;
-    renderSaved();
     reset();
   } };
 }

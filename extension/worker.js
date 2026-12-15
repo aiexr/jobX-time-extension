@@ -127,7 +127,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       break;
     case 'EDIT_PAYDAY_COMPARISONS':
       if (sender.url !== chrome.runtime.getURL('popup.html') || message.confirmed !== true) {
-        respond({ ok: false, error: 'Confirm the change in Payday.' });
+        respond({ ok: false, error: 'Confirm deletion in History options.' });
         return;
       }
       operation = JobXComparisons.edit(storage, message);

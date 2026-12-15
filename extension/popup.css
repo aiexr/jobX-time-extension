@@ -62,30 +62,38 @@ body:has(#period-view[hidden]) #status{display:none}
 .capture input:disabled{opacity:.55}
 .controls{margin:10px 0;font-size:12px;font-weight:550}
 .controls select{min-width:0}
-#job-scope{flex:1}
+.capture .controls{margin:0;flex:1 1 160px;justify-content:flex-end}
+#job-scope{max-width:100%;flex:0 1 auto}
 #history-empty,#payday-notice:not(:empty){padding:20px 0;color:var(--muted)}
 #saved-bounds{font-size:14px;line-height:31px;letter-spacing:0}
-#history-data .metrics{padding:6px 0 12px;margin:0}
-.history-nav:not(:has(button:enabled)) :is(button,#history-range){display:none}
+#history-stats .metrics{margin:5px 0}
+.history-nav:not(:has(button:enabled)) button{display:none}
 .history-nav strong{font-size:13px;font-weight:650}
-#history-range{display:block;font-size:11px;color:var(--muted)}
-.history-summary{padding:11px 14px;background:var(--soft);color:var(--accent);border-radius:10px;font-weight:650}
+#payday-estimate{padding:11px 14px;background:var(--soft);color:var(--accent);border-radius:10px;font-weight:650}
 #history-summary{margin:6px 0 12px;color:var(--muted);font-size:12px}
 #retention-warning{margin:4px 0 8px;color:#843a20;font-size:12px}
 .history-nav{font-size:12px;font-weight:550;margin:4px 0;text-align:center}
 .week-nav{float:right;margin:0 0 4px 8px;gap:4px}
 .history-nav button,.week-nav button{font-size:11px;padding:5px 8px}
-.heatmap{position:relative;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;max-height:230px;overflow-y:auto;padding:5px;margin:0 -5px;scroll-padding:5px}
+.weekdays,.heatmap{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.weekdays{font-size:11px;text-align:center;color:var(--muted);margin:7px 0 2px}
+.heatmap{position:relative;max-height:230px;overflow-y:auto;padding:5px;margin:0 -5px;scroll-padding:5px}
+.heatmap::before{content:"";position:absolute;grid-column:1/-1;grid-row:var(--from)/var(--to);inset:-4px;border:2px solid var(--accent);border-radius:10px;pointer-events:none}
 .heatmap .day-cell{border:none;border-radius:7px;min-height:40px;min-width:0;padding:2px;background:#f2f5f3;text-align:center;color:var(--muted);scroll-margin:5px}
 .day-cell .date{display:block;font-size:11px;font-weight:450}
-.day-cell .value{display:block;font-size:12px;font-weight:650}
+.day-cell .value{display:block;min-height:1.45em;font-size:12px;font-weight:650}
 .day-cell.level-1{background:#def3e9;color:#174d3c}
 .day-cell.level-2{background:#b5e3d0;color:#104735}
 .day-cell.level-3{background:#227961;color:white}
 .day-cell.level-4{background:#104836;color:white}
-.day-cell.active{box-shadow:inset 0 0 0 2px var(--ink),inset 0 0 0 4px white}
+.day-cell:not(.in-range){background:#f4f6f5;color:var(--muted)}
+.day-cell.level-0:not(.in-range){background:white}
+.day-cell.active{background:var(--ink);color:white}
+.day-cell.active .date{text-decoration:underline;text-underline-offset:2px}
 .heatmap button:enabled:hover{background:#e6e0ff;color:#39276d}
-.day-detail{display:flow-root;padding:9px 0 2px;font-size:12px;font-weight:550;overflow-wrap:anywhere}
+.day-detail{padding:7px 0 10px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.selection{display:flex;align-items:center;justify-content:space-between;color:var(--ink);font-size:14px}
+#selected-hours{color:var(--accent);font-size:17px}
 #period-totals,#weekly-progress{font-size:11px;color:var(--muted);margin-top:4px;font-weight:400}
 #weekly-progress{margin-top:3px;color:var(--accent)}
 #goal-form{margin-bottom:8px;border-bottom:1px solid var(--line)}
@@ -105,21 +113,12 @@ body:has(#period-view[hidden]) #status{display:none}
 #payday-view:has(#payday-job:disabled) .filters{display:none}
 #payday-view{padding:14px 20px 16px;overflow-wrap:anywhere}
 .filters{display:grid;grid-template-columns:1.25fr 1fr;gap:12px}
-.filters>div{min-width:0}
-.filters label{display:block;margin-bottom:5px;color:var(--muted);font-size:12px;font-weight:550}
-.filters select{width:100%}
+.filters select{width:100%;min-width:0}
 #payday-estimate{font-size:18px;letter-spacing:-.03em;margin:14px 0 4px}
-#payday-check>.controls{justify-content:space-between;font-weight:600}
 #payday-check>label{display:flex;align-items:center;gap:8px;font-size:12px}
-#payday-result:not(:empty){background:var(--soft);border-radius:8px;padding:9px 12px}
-#payday-save,#payday-export{margin-top:14px}
-#payday-save{background:var(--accent);color:white;border-color:var(--accent)}
-#payday-save:enabled:hover{background:#094d3f}
-#payday-export{margin-left:4px}
+#payday-export{margin-top:12px}
 #payday-view p{color:var(--muted);font-size:12px;margin:6px 0}
 #payday-view input[type=text]{min-width:0;width:90px;font:inherit;text-align:right;padding:6px 10px;border:1px solid var(--line);border-radius:8px}
-#payday-estimate,#payday-result{font-weight:650}
-#payday-result{margin-top:8px;color:var(--accent)}
 #payday-rows{max-height:185px;overflow:auto;border-bottom:1px solid var(--line)}
 #payday-rows section{padding:8px 0;position:relative}
 #payday-rows section+section{border-top:1px solid var(--line)}
@@ -144,21 +143,6 @@ body:has(#period-view[hidden]) #status{display:none}
 #payday-rows li input{margin:0;flex:none;accent-color:#147c75}
 #payday-rows li label:has(input:not(:checked)){color:var(--muted);background:var(--soft)}
 
-#reconcile{margin-top:2px;font-size:12px;overflow-wrap:anywhere}
-#reconcile>summary{padding:8px 0;color:var(--accent)}
-#reconcile select{flex:1}
-#reconcile p{margin:4px 0;color:var(--muted)}
-#reconcile #check-caution:not(:empty){color:#843a20;background:#fff3da;border-radius:5px;padding:6px 8px}
-#check-hours,#check-result{display:block;color:var(--accent);font-weight:650;margin:7px 0}
-#check-days{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
-#check-days button[aria-pressed=true]{background:var(--accent);color:white}
-#check-entries{background:white;border:1px solid var(--line);border-radius:6px;padding:8px;max-height:170px;overflow:auto}
-#check-list{margin:0;padding:0;list-style:none}
-#check-list li{padding:5px 0}
-#check-list li+li{border-top:1px solid var(--line)}
-#check-list li.copy{color:var(--muted)}
-#reconcile input[aria-invalid=true]{border-color:#b34a30}
-
 @media(max-width:455px){
   .masthead{flex-wrap:wrap;padding:10px 12px}
   .tabs{flex:1;justify-content:space-between}
@@ -172,12 +156,12 @@ body:has(#period-view[hidden]) #status{display:none}
   .history-nav,.controls,.storage{flex-wrap:wrap}
   .heatmap .day-cell .value{font-size:10px}
   .week-nav{float:none;margin:0 0 6px}
-  .history-nav>div{order:-1;width:100%}
-  .heatmap{gap:5px}
+  .history-nav strong{order:-1;width:100%}
+  .capture .controls{flex-wrap:nowrap}
 }
 @media(max-width:300px){
   .tabs,.legend{flex-wrap:wrap}
-  .heatmap{grid-template-columns:repeat(auto-fit,minmax(min(40px,100%),1fr))}
+  .heatmap .day-cell{overflow-wrap:anywhere}
   .week-range{float:none;display:block;text-align:left}
   #payday-rows section>label,#payday-rows summary{padding:0;flex-wrap:wrap}
   #payday-rows input[type=text]{position:static}

@@ -1,4 +1,4 @@
-// Only aggregate snapshots explicitly saved in Payday. No job identifiers or shift records.
+// Older versions saved aggregate comparisons. Keep read and deletion support only.
 const JobXComparisons = (() => {
   const KEY = 'paydayComparisonsV1';
   const LIMIT = 104;
@@ -17,7 +17,7 @@ const JobXComparisons = (() => {
   }
 
   const same = (a, b) => fields.every(key => a[key] === b[key]);
-  // null means unreadable, not empty. Never replace malformed storage on save.
+  // null means unreadable, not empty. Require explicit confirmation even for malformed storage.
   function read(records) {
     const rows = records[KEY];
     if (rows === undefined) return [];
@@ -28,7 +28,7 @@ const JobXComparisons = (() => {
     return JobXHistory.enqueueWrite(async () => {
       const rows = read(await storage.get(KEY));
       if (message.action === 'clear') {
-        // Don't clear another popup's newly saved comparisons.
+        // Only clear the list the user reviewed.
         if (rows === null ? message.expected !== null :
           !Array.isArray(message.expected) || rows.length !== message.expected.length ||
           !rows.every((row, i) => valid(message.expected[i]) && same(row, message.expected[i]))) {
@@ -39,18 +39,13 @@ const JobXComparisons = (() => {
       }
       if (!rows || !valid(message.row)) throw new Error('Invalid comparison.');
       const index = rows.findIndex(item => same(item, message.row));
-      if (message.action === 'save') {
-        if (index !== -1) return;
-        if (rows.length >= LIMIT) throw new Error('Comparison limit reached.');
-        rows.unshift(message.row);
-      } else if (message.action === 'delete') {
-        if (index === -1) return;
-        rows.splice(index, 1);
-      } else throw new Error('Unknown action.');
+      if (message.action !== 'delete') throw new Error('Unknown action.');
+      if (index === -1) return;
+      rows.splice(index, 1);
       if (rows.length) await storage.set({ [KEY]: rows });
       else await storage.remove(KEY);
     });
   }
 
-  return { KEY, LIMIT, same, read, edit };
+  return { KEY, read, edit };
 })();

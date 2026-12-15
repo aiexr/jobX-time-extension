@@ -196,14 +196,17 @@
     if (!tsId) return;
     try {
       const generation = await write({ type: 'GET_AUTOMATIC_CAPTURE' });
-      if (!generation || !getPayPeriod() || getTsId() !== tsId) return;
+      if (!generation) return;
+      const payPeriod = getPayPeriod();
+      if (!payPeriod || getTsId() !== tsId) return;
       const jobTitle = hireField('Hire Title');
       if (!jobTitle) return;
-      const { shifts, complete } = extractEntries();
+      const { entries, shifts, complete } = extractEntries();
       if (!complete || !shifts.length) return;
+      const { confirmedStart } = buildTwoWeekWindow(aggregate(entries), payPeriod);
       await write({
         type: 'CAPTURE_VISITED_TIMESHEET', generation,
-        observation: { tsId, host: window.location.hostname, jobTitle, hireId: hireField('Hire ID'), shifts, complete },
+        observation: { tsId, host: window.location.hostname, jobTitle, hireId: hireField('Hire ID'), shifts, complete, confirmedStart },
       });
     } catch {
       // No interruption on JobX; manual capture still reports storage errors.
@@ -229,7 +232,8 @@
         const jobTitle = hireField('Hire Title') || 'Unknown Job';
         const payPeriod = getPayPeriod();
         const win = buildTwoWeekWindow(byDay, payPeriod);
-        const observation = { tsId, host: window.location.hostname, jobTitle, hireId: hireField('Hire ID'), shifts, complete };
+        const observation = { tsId, host: window.location.hostname, jobTitle, hireId: hireField('Hire ID'), shifts, complete,
+          confirmedStart: win.confirmedStart };
         let response = { ok: true, entries, byDay, window: win, tsId, jobTitle, payPeriod, observation };
         const save = tsId ? write({
           type: 'SAVE_TIMESHEET', tsId, jobTitle, payPeriod, entries, byDay,
