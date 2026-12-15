@@ -97,8 +97,10 @@ try {
   assert.match(extensionId, /^[a-z]{32}$/);
   const { extensions } = await cdp.send('Extensions.getExtensions');
   const listed = extensions.find(item => item.id === extensionId);
-  assert.ok(listed?.enabled && listed.name === manifest.name && listed.path === extension,
-    'Chrome did not enable the expected extension in the disposable profile.');
+  assert.ok(listed, 'The loaded extension ID is missing from the disposable profile.');
+  assert.equal(listed.enabled, true, 'The fixture extension is disabled in the disposable profile.');
+  assert.equal(listed.name, manifest.name);
+  assert.equal(listed.path, extension);
 
   const popup = await browser.newPage();
   const popupUrl = `chrome-extension://${extensionId}/popup.html`;
@@ -109,7 +111,7 @@ try {
   await popupCdp.send('Page.enable');
   const navigation = await popupCdp.send('Page.navigate', { url: popupUrl, transitionType: 'typed' });
   if (navigation.errorText) {
-    throw new Error(`Unpacked popup navigation rejected: ${navigation.errorText}`);
+    throw new Error(`Unpacked popup navigation rejected: ${navigation.errorText} (extension enabled=${listed.enabled}). Check that this Chromium build allows unpacked extensions.`);
   }
   await popup.waitForURL(popupUrl, { waitUntil: 'domcontentloaded' });
   assert.deepEqual(await popup.evaluate(() => {
@@ -196,24 +198,42 @@ try {
       snapshots: [backup('fixture-local', 15, '2025-03-09'), backup('fixture-new', 120, '2025-03-10')] })),
   };
   const restore = popup.locator('#restore-file');
+  const confirmRestore = popup.locator('#restore-confirm');
   const status = '#restore-status';
   const expectStatus = text => popup.waitForFunction(({ selector, text }) =>
     document.querySelector(selector).textContent.includes(text), { selector: status, text });
+  const finishRestore = async count => {
+    await confirmRestore.click();
+    await expectStatus(`Sheets added: ${count}.`);
+    // The success message precedes the asynchronous History refresh.
+    await popup.waitForFunction(() => !document.querySelector('#restore-file').disabled);
+  };
   await restore.setInputFiles(file);
   await expectStatus('Sheets to add: 1 · Local matches kept: 1');
+  assert.equal(await confirmRestore.isEnabled(), true);
   assert.deepEqual(await storage(), before);
   await popup.locator('#restore-cancel').click();
+  assert.equal(await confirmRestore.isDisabled(), true);
   assert.deepEqual(await storage(), before);
 
   await restore.setInputFiles(file);
   await expectStatus('Local matches kept: 1');
-  await popup.locator('#restore-confirm').click();
-  await expectStatus('Sheets added: 1');
+  await finishRestore(1);
+  assert.equal(await popup.locator('#saved-total').textContent(), '3h');
+  assert.equal(await capture.isChecked(), false);
+  assert.equal(await automatic.isChecked(), false);
+  assert.equal(await automatic.isDisabled(), true);
   const after = await storage();
   assert.deepEqual(after[key], before[key]);
   assert.equal(after[newKey].shifts[0].minutes, 120);
   assert.deepEqual(after.historySettings, before.historySettings);
   assert.equal(after.historySettings.automatic, false);
+  await restore.setInputFiles(file);
+  await expectStatus('Sheets to add: 0 · Local matches kept: 2');
+  assert.equal(await confirmRestore.isDisabled(), true);
+  assert.deepEqual(await storage(), after);
+  await popup.locator('#restore-cancel').click();
+
   // Give the other week a cached job with a rate. The fixture's own
   // hour has no wage, so it must not be offered as an estimated $0.
   // Reopen a blank draft using cached shifts. Resaving a nonempty
@@ -277,6 +297,15 @@ try {
   await popup.locator('#payday-tab').click();
   const period = popup.locator('#payday-period');
   await period.selectOption('2025-03-09');
+  const calendar = popup.locator('#payday-calendar');
+  const paycheck = popup.locator('#payday-paycheck');
+  assert.equal(await calendar.isChecked(), false);
+  await calendar.check();
+  assert.equal(await period.isDisabled(), true);
+  assert.match(await paycheck.textContent(), /No saved shifts in published work periods/);
+  await calendar.uncheck();
+  assert.equal(await period.inputValue(), '2025-03-09');
+  assert.equal(await paycheck.textContent(), '');
   const coverage = popup.locator('#payday-coverage');
   assert.equal(await coverage.isVisible(), true);
   assert.match(await coverage.textContent(), /Saved shifts only.*doesn’t verify the employer’s pay period.*Match these dates to your stub/);
@@ -319,6 +348,7 @@ try {
   assert.equal(await result.textContent(), '');
   // Restore an older copy with different minutes, a moved shift and a
   // separate employer at the same hour. Only the moved shift is omitted.
+  // Include a separate New Year period for the student calendar check.
   await popup.locator('#history-tab').click();
   const options = popup.locator('#history-options');
   if (!await options.evaluate(node => node.open)) await options.locator('summary').click();
@@ -328,11 +358,13 @@ try {
     format: 'jobx-history', version: 1, snapshots: [
       backup('fixture-copy', 45, '2025-03-09'), moved,
       { ...backup('fixture-other', 60, '2025-03-09'), jobTitle: 'Tutor' },
+      backup('fixture-start', 60, '2026-12-20'),
+      backup('fixture-end', 60, '2027-01-02'),
+      backup('fixture-next', 30, '2027-01-03'),
     ],
   })) });
-  await expectStatus('Sheets to add: 3');
-  await popup.locator('#restore-confirm').click();
-  await expectStatus('Sheets added: 3');
+  await expectStatus('Sheets to add: 6');
+  await finishRestore(6);
   const overlapBaseline = await storage();
   await popup.locator('#payday-tab').click();
   await period.selectOption('2025-03-09');
@@ -362,8 +394,20 @@ try {
   assert.equal(await confirmed.isChecked(), false);
   assert.equal(await exportButton.isDisabled(), true);
   assert.deepEqual(await storage(), overlapBaseline);
+
+  // Only the two boundary shifts belong to the published New Year period.
+  await calendar.check();
+  await period.selectOption('2026-12-20');
+  assert.equal(await period.locator('option:checked').textContent(), '2026-12-20 – 2027-01-02');
+  assert.match(await paycheck.textContent(), /Published paycheck date · 2027-01-08/);
+  assert.equal(await popup.locator('#payday-estimate').textContent(), '2h without a rate');
+  assert.equal(await gross.inputValue(), '');
+  await calendar.uncheck();
+  assert.equal(await period.inputValue(), '2025-03-09');
+  assert.equal(await paycheck.textContent(), '');
+  assert.deepEqual(await storage(), overlapBaseline);
   assert.deepEqual(unexpected, []);
-  console.log(`PASS ${pin}: unpacked MV3 worker and content script, automatic opt-in, conflict preview/cancel/restore, partial pay estimates, dashboard refresh and private Payday overlap review, local fixtures only.`);
+  console.log(`PASS ${pin}: unpacked MV3 worker and content script, automatic opt-in, conflict and repeat restore, partial pay estimates, dashboard refresh, Payday overlap review and calendar boundaries, local fixtures only.`);
 } finally {
   try { if (browser) await browser.close(); }
   finally { await rm(work, { recursive: true, force: true }); }
